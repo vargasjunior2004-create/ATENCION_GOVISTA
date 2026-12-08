@@ -184,6 +184,7 @@ const api = {
     return request(`/api/sales?${params.toString()}`);
   },
   createSale: (data) => request('/api/sales', { method: 'POST', body: JSON.stringify(data) }),
+  getSale: (id) => request(`/api/sales/${id}`),
   scanSaleDocument: (file, documentMode = 'retirement', options = {}) => {
     const body = new FormData();
     body.append('file', file);

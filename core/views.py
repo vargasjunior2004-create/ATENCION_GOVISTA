@@ -41,7 +41,8 @@ from .serializers import (
     PlanSerializer,
     PlanPublicSerializer, CustomerSerializer, CustomerLookupSerializer,
     CustomerServiceSerializer, ContractSerializer, SaleSerializer,
-    SaleCreateSerializer, BackupSerializer,
+    SaleDetailSerializer, SaleCreateSerializer, SaleUpdateSerializer,
+    BackupSerializer,
     PromotionSerializer, PromotionWriteSerializer,
     TipoSolicitudPublicSerializer, MotivoSerializer, MotivoPublicSerializer,
     CoverageZoneSerializer, TarifaTrasladoSerializer, TarifaTrasladoHistorialSerializer,
@@ -2431,7 +2432,8 @@ class SaleListView(APIView):
 
 
 @extend_schema_view(
-    put=extend_schema(request=SaleCreateSerializer, responses={200: SaleSerializer, 400: dict, 404: dict, 409: dict}),
+    get=extend_schema(responses={200: SaleDetailSerializer, 403: dict, 404: dict}),
+    put=extend_schema(request=SaleUpdateSerializer, responses={200: SaleSerializer, 400: dict, 404: dict, 409: dict}),
     delete=extend_schema(responses={204: None, 404: dict, 409: dict}),
 )
 class SaleDetailView(IsAdminMixin, APIView):
@@ -2459,28 +2461,35 @@ class SaleDetailView(IsAdminMixin, APIView):
                      after={'deleted_at': sale.deleted_at.isoformat()})
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+    def get(self, request, pk):
+        error = self.check_admin(request)
+        if error:
+            return error
+        sale = Sale.objects.select_related(
+            'plan', 'planFromId', 'createdBy', 'coverage_zone',
+            'canal_captacion', 'customer', 'contract', 'traslado_externo',
+        ).filter(id=pk, deleted_at__isnull=True).first()
+        if sale is None:
+            return Response(
+                {'error': 'Venta no encontrada'},
+                status=status.HTTP_404_NOT_FOUND)
+        return Response(SaleDetailSerializer(
+            sale, context={'catalog': request_type_catalog()}).data)
+
     def put(self, request, pk):
         error = self.check_admin(request)
         if error:
             return error
-        try:
-            sale = Sale.objects.get(id=pk, deleted_at__isnull=True)
-        except Sale.DoesNotExist:
-            return Response({'error': 'Venta no encontrada'}, status=status.HTTP_404_NOT_FOUND)
-
-        from .domain import (
-            SERVICE_TYPE_LABELS, SERVICE_TYPE_TO_PLAN_TYPE,
-            motivo_categoria_de_modo, plan_is_selectable)
-        from .serializers import (
-            SaleSerializer, resolve_sale_prices, validate_cambio_plan,
-            validate_adicion,
-            resolve_motivo)
+        sale = Sale.objects.select_related(
+            'plan', 'planFromId', 'customer', 'coverage_zone',
+            'canal_captacion', 'contract', 'traslado_externo',
+        ).filter(id=pk, deleted_at__isnull=True).first()
+        if sale is None:
+            return Response(
+                {'error': 'Venta no encontrada'},
+                status=status.HTTP_404_NOT_FOUND)
 
         data = request.data
-        if 'status' in data:
-            return Response(
-                {'error': 'El estado se determina automáticamente según el tipo de solicitud.'},
-                status=status.HTTP_400_BAD_REQUEST)
         if 'version' in data:
             try:
                 requested_version = int(data['version'])
@@ -2493,282 +2502,6 @@ class SaleDetailView(IsAdminMixin, APIView):
                     {'error': 'El registro fue modificado por otro usuario',
                      'currentVersion': sale.version},
                     status=status.HTTP_409_CONFLICT)
-        old_plan_id = sale.plan_id
-        old_plan_from_id = sale.planFromId_id
-
-        plan = sale.plan
-        if data.get('planId'):
-            plan = Plan.objects.filter(id=data['planId']).first()
-            if not plan:
-                return Response({'error': 'Plan no encontrado o inactivo'},
-                                status=status.HTTP_400_BAD_REQUEST)
-
-        service_type = data.get('serviceType', sale.serviceType)
-        request_type = data.get('requestType', sale.requestType)
-        catalog = request_type_catalog()
-        tipo = catalog.get(request_type)
-        if tipo is None:
-            return Response({'error': 'Tipo de solicitud desconocido'},
-                            status=status.HTTP_400_BAD_REQUEST)
-        if not tipo.activo:
-            return Response({'error': 'El tipo de solicitud esta inactivo'},
-                            status=status.HTTP_400_BAD_REQUEST)
-        mode = tipo.modo
-        mode_changed = mode != request_type_mode(sale.requestType, catalog)
-
-        is_rehire = request_type == 'recontratacion'
-        is_transfer = mode == MODO_TRASLADO
-        transfer = getattr(sale, 'traslado_externo', None)
-        if (request_type_mode(sale.requestType, catalog) == MODO_TRASLADO
-                and not is_transfer):
-            return Response(
-                {'error': 'Un traslado externo no puede cambiarse a otro tipo '
-                          'de solicitud.'},
-                status=status.HTTP_400_BAD_REQUEST)
-        if is_transfer:
-            if transfer is None:
-                return Response(
-                    {'error': 'El traslado externo no tiene detalle asociado.'},
-                    status=status.HTTP_409_CONFLICT)
-            expected_family = SERVICE_TYPE_TO_PLAN_TYPE.get(service_type)
-            if transfer.tariff.service_type != expected_family:
-                return Response(
-                    {'error': 'La tarifa del traslado no corresponde al servicio.'},
-                    status=status.HTTP_400_BAD_REQUEST)
-        if is_rehire:
-            equipment_retained = data.get(
-                'equipmentRetained', sale.equipment_retained)
-            requires_technical_visit = data.get(
-                'requiresTechnicalVisit', sale.requires_technical_visit)
-            debt_applies = data.get('debtApplies', sale.debt_applies)
-            debt_raw = data.get('debtAmount', sale.debt_amount)
-            if equipment_retained is None:
-                return Response(
-                    {'error': 'Indique si conserva el router/ONU'},
-                    status=status.HTTP_400_BAD_REQUEST)
-            if requires_technical_visit is None:
-                return Response(
-                    {'error': 'Indique si requiere visita tecnica'},
-                    status=status.HTTP_400_BAD_REQUEST)
-            try:
-                debt_amount = Decimal(str(debt_raw or 0))
-            except (InvalidOperation, TypeError, ValueError):
-                return Response(
-                    {'error': 'El adeudo no es valido'},
-                    status=status.HTTP_400_BAD_REQUEST)
-            if debt_applies and debt_amount <= 0:
-                return Response(
-                    {'error': 'Ingrese un adeudo mayor que cero'},
-                    status=status.HTTP_400_BAD_REQUEST)
-            if not debt_applies and debt_amount != 0:
-                return Response(
-                    {'error': 'El adeudo debe ser cero si no aplica'},
-                    status=status.HTTP_400_BAD_REQUEST)
-        else:
-            equipment_retained = None
-            requires_technical_visit = None
-            debt_applies = False
-            debt_amount = Decimal('0')
-
-        if service_type not in SERVICE_TYPE_LABELS:
-            return Response({'error': 'Tipo de servicio no valido'},
-                            status=status.HTTP_400_BAD_REQUEST)
-        if plan.type != SERVICE_TYPE_TO_PLAN_TYPE.get(service_type):
-            return Response(
-                {'error': 'El plan no pertenece al tipo de servicio seleccionado'},
-                status=status.HTTP_400_BAD_REQUEST)
-
-        if (not plan_is_selectable(plan, mode, request_type)
-                and not (plan.id == old_plan_id and not mode_changed)):
-            return Response(
-                {'error': ('El plan legacy no esta disponible para este tipo '
-                           'de solicitud') if plan.legacy else
-                          'El plan no esta disponible para este tipo de solicitud'},
-                status=status.HTTP_400_BAD_REQUEST)
-
-        plan_from = sale.planFromId
-        if 'planFromId' in data:
-            plan_from = None
-            if data.get('planFromId'):
-                plan_from = Plan.objects.filter(id=data['planFromId']).first()
-                if not plan_from:
-                    return Response({'error': 'Plan anterior no encontrado'},
-                                    status=status.HTTP_400_BAD_REQUEST)
-
-        service_type_from = data.get('serviceTypeFrom', sale.serviceTypeFrom) or None
-
-        # Motivo: se conserva el historico (aunque este inactivo) cuando el
-        # modo no cambio. Si cambia el tipo de movimiento, el motivo tiene
-        # que corresponder a la nueva categoria o se exige uno nuevo.
-        motivo = sale.motivo
-        motivo_id = data.get('motivoId')
-        expected_motive = motivo_categoria_de_modo(mode)
-
-        if motivo_id and str(motivo_id) == str(sale.motivo_id):
-            if (expected_motive and motivo is not None
-                    and motivo.categoria != expected_motive):
-                return Response(
-                    {'error': 'El motivo no corresponde a este tipo de solicitud'},
-                    status=status.HTTP_400_BAD_REQUEST)
-            if expected_motive:
-                change_reason = data.get('changeReason', sale.changeReason)
-            else:
-                motivo = None
-                change_reason = ''
-        elif motivo_id:
-            motivo_errors = {}
-            motivo, _ = resolve_motivo(motivo_id, mode, motivo_errors)
-            if motivo_errors:
-                return Response({'error': next(iter(motivo_errors.values()))},
-                                status=status.HTTP_400_BAD_REQUEST)
-            change_reason = motivo.nombre if motivo else ''
-        elif mode_changed:
-            motivo = None
-            change_reason = data.get('changeReason', '') or ''
-        else:
-            change_reason = data.get('changeReason', sale.changeReason)
-
-        if expected_motive:
-            if motivo is None and mode_changed:
-                etiqueta = ('del cambio' if expected_motive == 'cambio'
-                            else 'del retiro')
-                return Response(
-                    {'error': f'Debe seleccionar el motivo {etiqueta}'},
-                    status=status.HTTP_400_BAD_REQUEST)
-            if motivo is not None and motivo.categoria != expected_motive:
-                return Response(
-                    {'error': 'El motivo no corresponde a este tipo de solicitud'},
-                    status=status.HTTP_400_BAD_REQUEST)
-        elif mode_changed:
-            motivo = None
-            change_reason = ''
-
-        if mode == MODO_CAMBIO_PLAN:
-            errors = validate_cambio_plan(
-                plan=plan, plan_from=plan_from, service_type=service_type,
-                service_type_from=service_type_from,
-                change_reason=change_reason)
-            if errors:
-                return Response({'error': next(iter(errors.values()))},
-                                status=status.HTTP_400_BAD_REQUEST)
-        elif mode == MODO_ADICION:
-            errors = validate_adicion(
-                plan=plan, service_type=service_type,
-                plan_from=plan_from,
-                service_type_from=service_type_from,
-                addition_type=data.get('additionType', sale.additionType))
-            if errors:
-                return Response({'error': next(iter(errors.values()))},
-                                status=status.HTTP_400_BAD_REQUEST)
-            plan_from = None
-        else:
-            service_type_from = None
-            plan_from = None
-            if mode != MODO_ADICION:
-                data = {**data, 'additionType': ''}
-
-        canal_captacion = None
-        if request_type == 'nuevo_contrato':
-            if 'canalCaptacionId' not in data:
-                if sale.requestType == 'nuevo_contrato':
-                    canal_captacion = sale.canal_captacion
-                else:
-                    return Response(
-                        {'error': 'Seleccione cómo nos conoció para registrar el nuevo contrato'},
-                        status=status.HTTP_400_BAD_REQUEST)
-            elif data.get('canalCaptacionId') in (None, ''):
-                return Response(
-                    {'error': 'Seleccione cómo nos conoció para registrar el nuevo contrato'},
-                    status=status.HTTP_400_BAD_REQUEST)
-            elif str(data['canalCaptacionId']) == str(sale.canal_captacion_id):
-                canal_captacion = sale.canal_captacion
-            else:
-                canal_captacion = CanalCaptacion.objects.filter(
-                    id=data['canalCaptacionId'], activo=True).first()
-                if canal_captacion is None:
-                    return Response(
-                        {'error': 'El canal de captacion no existe o esta inactivo'},
-                        status=status.HTTP_400_BAD_REQUEST)
-        elif data.get('canalCaptacionId') not in (None, ''):
-            return Response(
-                {'error': 'El canal de captación solo aplica a nuevos contratos'},
-                status=status.HTTP_400_BAD_REQUEST)
-
-        sale.date = data.get('date', sale.date)
-        sale.clientCode = data.get('clientCode', sale.clientCode)
-        sale.clientName = data.get('clientName', sale.clientName)
-        sale.serviceType = service_type
-        sale.requestType = request_type
-        sale.status = movement_status_for_request_type(request_type, catalog)
-        sale.additionType = data.get('additionType', sale.additionType)
-        sale.changeReason = change_reason
-        sale.motivo = motivo
-        sale.notes = data.get('notes', sale.notes)
-        sale.plan = plan
-        if plan.id != old_plan_id or not sale.planName:
-            sale.planName = plan.label
-        sale.canal_captacion = canal_captacion
-        sale.planFromId = plan_from
-        if plan_from is None:
-            sale.planFrom = ''
-        elif plan_from.id != old_plan_from_id or not sale.planFrom:
-            sale.planFrom = plan_from.label
-        sale.serviceTypeFrom = service_type_from
-        sale.totalFrom = plan_from.total if plan_from else None
-        sale.equipment_retained = equipment_retained
-        sale.requires_technical_visit = requires_technical_visit
-        sale.debt_applies = debt_applies
-        sale.debt_amount = debt_amount
-
-        # Si el plan cambio, una promocion del plan anterior ya no aplica.
-        # Se limpia para que el total se calcule con las condiciones nuevas.
-        if (sale.promotion is not None
-                and sale.promotion.plan_id != plan.id):
-            sale.promotion = None
-            sale.promotion_name = ''
-        if plan.id != old_plan_id:
-            if sale.promotion:
-                sale.promotion_name = sale.promotion.name
-            else:
-                sale.promotion = None
-                sale.promotion_name = ''
-
-        # Solo admin puede llegar a esta vista. Permitir importes manuales
-        # para este registro; si no vienen, se conserva el calculo vigente
-        # derivado del plan y la promocion.
-        manual_installation = data.get('appliedInstallation')
-        manual_monthly = data.get('appliedMonthly')
-        if (manual_installation is None) != (manual_monthly is None):
-            return Response(
-                {'error': 'Debe indicar instalación y mensualidad juntas'},
-                status=status.HTTP_400_BAD_REQUEST)
-        if manual_installation is not None:
-            try:
-                installation = Decimal(str(manual_installation))
-                monthly = Decimal(str(manual_monthly))
-            except (InvalidOperation, TypeError, ValueError):
-                return Response(
-                    {'error': 'Los importes no son validos'},
-                    status=status.HTTP_400_BAD_REQUEST)
-            if installation < 0 or monthly < 0:
-                return Response(
-                    {'error': 'Los importes no pueden ser negativos'},
-                    status=status.HTTP_400_BAD_REQUEST)
-            total = installation + monthly
-        else:
-            installation, monthly, total = resolve_sale_prices(
-                plan, sale.promotion, request_type)
-        if is_transfer:
-            # El traslado se cobra con el snapshot de su tarifa, nunca con
-            # los importes del plan asociado a Sale.
-            installation = Decimal('0')
-            monthly = Decimal('0')
-            total = transfer.tariff_amount
-        elif is_rehire:
-            total += debt_amount
-        sale.applied_installation = installation
-        sale.applied_monthly = monthly
-        sale.total = total
 
         before_audit = {
             'requestType': sale.requestType,
@@ -2776,19 +2509,25 @@ class SaleDetailView(IsAdminMixin, APIView):
             'total': str(sale.total),
             'version': sale.version,
         }
-        sale.lastEditedBy = request.user
-        sale.lastEditedAt = timezone.now()
-        sale.version += 1
-        sale.save()
-        from .audit import record_audit
-        record_audit(
-            request, 'updated', 'sale', sale.id,
-            before=before_audit,
-            after={'requestType': sale.requestType,
-                   'serviceType': sale.serviceType,
-                   'total': str(sale.total),
-                   'version': sale.version})
-        return Response(SaleSerializer(sale).data)
+        serializer = SaleUpdateSerializer(
+            sale, data=data, partial=True,
+            context={'user': request.user})
+        if not serializer.is_valid():
+            return Response(
+                {'error': _first_error(serializer)},
+                status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            sale = serializer.save()
+            record_audit(
+                request, 'updated', 'sale', sale.id,
+                before=before_audit,
+                after={'requestType': sale.requestType,
+                       'serviceType': sale.serviceType,
+                       'total': str(sale.total),
+                       'version': sale.version})
+        return Response(SaleSerializer(
+            sale, context={'catalog': request_type_catalog()}).data)
 
 
 @extend_schema_view(

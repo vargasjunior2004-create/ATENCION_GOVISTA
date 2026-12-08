@@ -67,6 +67,7 @@ export default function AppRoutes() {
           <Route path="dashboard" element={<Dashboard />} />
           <Route path="solicitudes" element={<SalesList />} />
           <Route path="solicitudes/nueva" element={<SaleForm />} />
+          <Route path="solicitudes/:id/editar" element={<SaleForm />} />
           <Route path="clientes" element={<CustomersList />} />
           <Route path="clientes/:id" element={<CustomerDetail />} />
           <Route path="clientes/:id/contratos/:contractId" element={<ContractDetail />} />
