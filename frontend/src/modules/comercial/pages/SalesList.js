@@ -1,10 +1,9 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import api from '../../../services/api';
 import { useAuth } from '../../../context/AuthContext';
 import { Button, Input, Select, Card, Alert, Badge } from '../../../components/ui';
 import useRequestTypes, { MODO_COLOR } from '../../../hooks/useRequestTypes';
-import useMotivos from '../../../hooks/useMotivos';
 import SalePreviewModal from '../../../components/SalePreview';
 
 const typeColor = { internet: 'blue', tv: 'amber', combo: 'violet' };
@@ -38,10 +37,6 @@ const SHOW_MOTIVOS_OPTIONS = [
 const SERVICE_TYPE_TO_PLAN_TYPE = {
   internet: 'internet', tv: 'tv', tv_digital: 'tv',
   combo_analog: 'combo', combo_digital: 'combo',
-};
-
-const FAMILY_DEFAULT_SERVICE = {
-  internet: 'internet', tv: 'tv', combo: 'combo_analog',
 };
 
 const SERVICE_LABEL_BY_VALUE = {
@@ -85,7 +80,7 @@ function EyeButton({ onClick }) {
   );
 }
 
-function SaleCard({ sale, isAdmin, archived, onPreview, onEdit, onDelete, onRestore, requestMode, requestLabel, showMotivos }) {
+function SaleCard({ sale, canEdit, isAdmin, archived, onPreview, onEdit, onDelete, onRestore, requestMode, requestLabel, showMotivos }) {
   return (
     <Card className="p-4 space-y-3">
       <div className="flex items-start justify-between">
@@ -141,14 +136,12 @@ function SaleCard({ sale, isAdmin, archived, onPreview, onEdit, onDelete, onRest
             <span className="text-xs text-slate-400">por {sale.creator?.name || '-'}</span>
             <div className="flex items-center gap-1">
               <EyeButton onClick={() => onPreview(sale)} />
-              {isAdmin && (
-                <>
-                  {!archived && <Button variant="ghost" size="sm" onClick={() => onEdit(sale)}>Editar</Button>}
-                  {archived
-                    ? <Button variant="success" size="sm" onClick={() => onRestore(sale)}>Restaurar</Button>
-                    : <Button variant="danger" size="sm" onClick={() => onDelete(sale)}>Archivar</Button>}
-                </>
+              {canEdit && !archived && (
+                <Button variant="ghost" size="sm" onClick={() => onEdit(sale)}>Editar</Button>
               )}
+              {isAdmin && (archived
+                ? <Button variant="success" size="sm" onClick={() => onRestore(sale)}>Restaurar</Button>
+                : <Button variant="danger" size="sm" onClick={() => onDelete(sale)}>Archivar</Button>)}
             </div>
           </div>
         </div>
@@ -157,7 +150,9 @@ function SaleCard({ sale, isAdmin, archived, onPreview, onEdit, onDelete, onRest
 }
 
 export default function SalesList() {
-  const { isAdmin, user } = useAuth();
+  const { isAdmin, hasPermission, user } = useAuth();
+  const navigate = useNavigate();
+  const canEdit = hasPermission('comercial.change');
   const canGenerateReports = Boolean(user?.active);
   const now = new Date();
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -170,11 +165,7 @@ export default function SalesList() {
   const [reportFormat, setReportFormat] = useState(searchParams.get('format') || '');
   const [showMotivos, setShowMotivos] = useState(searchParams.get('motivos') || 'no');
   const [sales, setSales] = useState([]);
-  const [plans, setPlans] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [editingSale, setEditingSale] = useState(null);
-  const [editForm, setEditForm] = useState({});
-  const [editError, setEditError] = useState('');
   const [page, setPage] = useState(initialPage);
   const [pagination, setPagination] = useState({ total: 0, total_pages: 1 });
   const [generatingReport, setGeneratingReport] = useState(false);
@@ -186,7 +177,6 @@ export default function SalesList() {
   // El catalogo es administrable: etiqueta y color del movimiento salen de
   // aqui, no de un mapa fijo por code.
   const { tipos: requestTypes, modoOf, nombreOf } = useRequestTypes();
-  const { porCategoria } = useMotivos();
   const requestMode = (code) => modoOf(code);
   const requestLabel = (sale) => {
     if (modoOf(sale.requestType) === 'adicion' && sale.additionType) {
@@ -268,79 +258,10 @@ export default function SalesList() {
     loadSales(filtersMounted.current ? 1 : initialPage);
     filtersMounted.current = true;
   }, [listReady, archived]);
-  useEffect(() => {
-    if (isAdmin) api.getPlans().then(setPlans).catch(() => {});
-  }, [isAdmin]);
 
+  // La edición reutiliza el formulario completo de registro.
   const startEdit = (sale) => {
-    setEditingSale(sale);
-    setEditForm({ date: sale.date, clientCode: sale.clientCode, clientName: sale.clientName, serviceType: sale.serviceType, requestType: sale.requestType, additionType: sale.additionType || '', planFromId: sale.previousPlan?.id || '', serviceTypeFrom: sale.serviceTypeFrom || '', planId: sale.planId, motivoId: sale.motivo || '', notes: sale.notes || '', appliedInstallation: sale.applied_installation ?? '', appliedMonthly: sale.applied_monthly ?? '', debtApplies: Boolean(sale.debtApplies), debtAmount: sale.debtAmount ?? '0.00' });
-    setEditError('');
-  };
-
-  const handleEditChange = (e) => {
-    const { name, value } = e.target;
-    const UPPERCASE_FIELDS = ['clientCode', 'clientName'];
-    const finalValue = UPPERCASE_FIELDS.includes(name) ? value.toUpperCase() : value;
-    setEditForm((prev) => {
-      const next = { ...prev, [name]: finalValue };
-      if (name === 'serviceType') { next.planId = ''; next.serviceTypeFrom = ''; }
-      if (name === 'requestType') {
-        const nuevoModo = modoOf(value);
-        if (nuevoModo === 'adicion') next.serviceType = 'combo_analog';
-        next.motivoId = '';
-        if (nuevoModo !== 'adicion') next.additionType = '';
-        if (nuevoModo !== 'cambio_plan' && nuevoModo !== 'adicion') {
-          next.planFromId = ''; next.serviceTypeFrom = '';
-        }
-        if (nuevoModo === 'adicion') next.planFromId = '';
-      }
-      return next;
-    });
-  };
-
-  const handleEditPreviousPlanChange = (e) => {
-    const value = e.target.value;
-    const picked = plans.find((p) => String(p.id) === String(value));
-    setEditForm((prev) => ({
-      ...prev,
-      planFromId: value,
-      serviceTypeFrom: picked ? (FAMILY_DEFAULT_SERVICE[picked.type] || '') : '',
-    }));
-  };
-
-  const editModo = modoOf(editForm.requestType);
-  const editMotivos = porCategoria(editModo === 'retiro' ? 'retiro' : 'cambio');
-  const editPlanOptions = plans.filter((p) => p.type === SERVICE_TYPE_TO_PLAN_TYPE[editForm.serviceType]);
-  const editCurrentPlans = editPlanOptions.filter((p) => !p.legacy);
-  const editLegacyPlans = editModo === 'retiro'
-    ? editPlanOptions.filter((p) => p.legacy)
-    : [];
-  const editPreviousOptions = editModo === 'cambio_plan'
-    ? plans.filter((p) => String(p.id) !== String(editForm.planId))
-    : [];
-
-  const handleUpdate = async (e) => {
-    e.preventDefault();
-    setEditError('');
-    try {
-        const payload = { date: editForm.date, clientCode: editForm.clientCode, clientName: editForm.clientName, serviceType: editForm.serviceType, requestType: editForm.requestType, additionType: editModo === 'adicion' ? editForm.additionType : '', planFromId: editModo === 'cambio_plan' && editForm.planFromId ? Number(editForm.planFromId) : null, serviceTypeFrom: (editModo === 'cambio_plan' || editModo === 'adicion') && editForm.serviceTypeFrom ? editForm.serviceTypeFrom : null, planId: Number(editForm.planId), notes: editForm.notes, appliedInstallation: Number(editForm.appliedInstallation), appliedMonthly: Number(editForm.appliedMonthly) };
-       if (editForm.requestType === 'recontratacion') {
-         payload.debtApplies = editForm.debtApplies;
-         payload.debtAmount = editForm.debtApplies ? Number(editForm.debtAmount) : 0;
-       }
-      // Solo se envia si el usuario eligio un motivo; si no, el backend
-      // conserva el motivo y el texto del registro original.
-      if ((editModo === 'cambio_plan' || editModo === 'retiro') && editForm.motivoId) {
-        payload.motivoId = Number(editForm.motivoId);
-      }
-       await api.updateSale(editingSale.id, payload);
-       setEditingSale(null);
-       setMsg('Solicitud actualizada correctamente.');
-       loadSales(page);
-    } catch (err) {
-      setEditError(err.error || 'Error al editar');
-    }
+    navigate(`/comercial/solicitudes/${sale.id}/editar`);
   };
 
   const handleDelete = async () => {
@@ -502,124 +423,6 @@ export default function SalesList() {
         </div>
       )}
 
-      {/* Edit modal */}
-      {editingSale && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={() => setEditingSale(null)}>
-          <Card className="w-full max-w-lg p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-lg font-black text-slate-900">Editar Venta #{editingSale.id}</h3>
-            {editError && <Alert type="error">{editError}</Alert>}
-            <form onSubmit={handleUpdate} className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <Input label="Fecha" type="date" name="date" value={editForm.date} onChange={handleEditChange} required />
-                <Input label="Codigo Cliente" name="clientCode" value={editForm.clientCode} onChange={handleEditChange} required />
-              </div>
-              <Input label="Nombre" name="clientName" value={editForm.clientName} onChange={handleEditChange} required />
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <Select label="Solicitud" name="requestType" value={editForm.requestType} onChange={handleEditChange}>
-                  {requestTypes.map((t) => (
-                    <option key={t.code} value={t.code}>{t.nombre}</option>
-                  ))}
-                </Select>
-                 <Select label={editModo === 'adicion' ? 'Tipo de Servicio Nuevo' : 'Tipo'} name="serviceType" value={editForm.serviceType} onChange={handleEditChange}>
-                   {SERVICE_TYPES.filter((t) => editModo !== 'adicion'
-                     || SERVICE_TYPE_TO_PLAN_TYPE[t.value] === 'combo').map((t) => (
-                     <option key={t.value} value={t.value}>{t.label}</option>
-                   ))}
-                 </Select>
-              </div>
-              {editModo === 'adicion' && (
-                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                   <Select label="Servicio actual" name="serviceTypeFrom" value={editForm.serviceTypeFrom} onChange={handleEditChange} required>
-                     <option value="">--Seleccione--</option>
-                     {SERVICE_TYPES.filter((t) => ['internet', 'tv'].includes(
-                       SERVICE_TYPE_TO_PLAN_TYPE[t.value])).map((t) => (
-                       <option key={t.value} value={t.value}>{t.label}</option>
-                     ))}
-                   </Select>
-                   <Select label="Servicio que se adiciona" name="additionType" value={editForm.additionType} onChange={handleEditChange} required>
-                     <option value="">--Seleccione--</option>
-                     <option value="adicion_internet">ADICION INTERNET</option>
-                     <option value="adicion_tv">ADICION TV</option>
-                   </Select>
-                 </div>
-               )}
-              {editModo === 'cambio_plan' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <Select label="Plan Anterior" name="planFromId" value={editForm.planFromId} onChange={handleEditPreviousPlanChange} required>
-                    <option value="">--Seleccione plan anterior--</option>
-                    {['internet', 'tv', 'combo'].map((family) => {
-                      const group = editPreviousOptions.filter((p) => p.type === family);
-                      if (!group.length) return null;
-                      return (
-                        <optgroup key={family} label={FAMILY_LABELS[family]}>
-                          {group.map((p) => (
-                            <option key={p.id} value={p.id}>{p.code} - {p.label} {p.legacy ? '(Anterior)' : ''}</option>
-                          ))}
-                        </optgroup>
-                      );
-                    })}
-                  </Select>
-                  <Select label="Servicio Anterior" name="serviceTypeFrom" value={editForm.serviceTypeFrom} onChange={handleEditChange} required disabled={!editForm.planFromId}>
-                    <option value="">--Seleccione--</option>
-                    {SERVICE_TYPES.filter((t) => t.value).map((t) => (
-                      <option key={t.value} value={t.value}>{t.label}</option>
-                    ))}
-                  </Select>
-                </div>
-              )}
-              <Select label="Plan" name="planId" value={editForm.planId} onChange={handleEditChange} required>
-                <option value="">Seleccionar...</option>
-                <optgroup label="Planes vigentes">
-                  {editCurrentPlans.map((p) => (
-                    <option key={p.id} value={p.id}>{p.label}</option>
-                  ))}
-                </optgroup>
-                {editLegacyPlans.length > 0 && (
-                  <optgroup label="Planes anteriores">
-                    {editLegacyPlans.map((p) => (
-                      <option key={p.id} value={p.id}>{p.label}</option>
-                    ))}
-                  </optgroup>
-                )}
-              </Select>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <Input label="Instalación aplicada (Bs)" name="appliedInstallation" type="number" min="0" step="0.01" value={editForm.appliedInstallation} onChange={handleEditChange} required />
-                <Input label="Mensualidad aplicada (Bs)" name="appliedMonthly" type="number" min="0" step="0.01" value={editForm.appliedMonthly} onChange={handleEditChange} required />
-              </div>
-              {editForm.requestType === 'recontratacion' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <Select label="¿Tiene adeudo?" name="debtApplies" value={String(editForm.debtApplies)} onChange={(e) => setEditForm((prev) => ({ ...prev, debtApplies: e.target.value === 'true', debtAmount: e.target.value === 'true' ? prev.debtAmount : '0.00' }))}>
-                    <option value="false">No</option>
-                    <option value="true">Sí</option>
-                  </Select>
-                  {editForm.debtApplies && (
-                    <Input label="Adeudo (Bs)" name="debtAmount" type="number" min="0.01" step="0.01" value={editForm.debtAmount} onChange={handleEditChange} required />
-                  )}
-                </div>
-              )}
-              {(editModo === 'cambio_plan' || editModo === 'retiro') && (
-                <Select
-                  label={editModo === 'retiro' ? 'Motivo del Retiro' : 'Motivo del Cambio'}
-                  name="motivoId"
-                  value={editForm.motivoId}
-                  onChange={handleEditChange}
-                >
-                  <option value="">--Sin cambios--</option>
-                  {editMotivos.map((m) => (
-                    <option key={m.id} value={m.id}>{m.nombre}</option>
-                  ))}
-                </Select>
-              )}
-              <Input label="Comentario" name="notes" value={editForm.notes} onChange={handleEditChange} placeholder="Opcional" />
-              <div className="flex gap-3 pt-2">
-                <Button type="submit">Guardar</Button>
-                <Button variant="secondary" type="button" onClick={() => setEditingSale(null)}>Cancelar</Button>
-              </div>
-            </form>
-          </Card>
-        </div>
-      )}
-
       <SalePreviewModal
         sale={previewSale && previewData(previewSale)}
         onClose={() => setPreviewSale(null)}
@@ -685,14 +488,12 @@ export default function SalesList() {
                     <td className="px-5 py-3.5">
                       <div className="flex items-center gap-1">
                         <EyeButton onClick={() => setPreviewSale(s)} />
-                        {isAdmin && (
-                          <>
-                            {!archived && <Button variant="ghost" size="sm" onClick={() => startEdit(s)}>Editar</Button>}
-                            {archived
-                              ? <Button variant="success" size="sm" onClick={() => handleRestore(s)}>Restaurar</Button>
-                              : <Button variant="danger" size="sm" onClick={() => setDeletingSale(s)}>Archivar</Button>}
-                          </>
+                        {canEdit && !archived && (
+                          <Button variant="ghost" size="sm" onClick={() => startEdit(s)}>Editar</Button>
                         )}
+                        {isAdmin && (archived
+                          ? <Button variant="success" size="sm" onClick={() => handleRestore(s)}>Restaurar</Button>
+                          : <Button variant="danger" size="sm" onClick={() => setDeletingSale(s)}>Archivar</Button>)}
                       </div>
                     </td>
                   </tr>
@@ -704,7 +505,7 @@ export default function SalesList() {
           {/* Mobile cards */}
           <div className="md:hidden space-y-3">
             {sales.map((s) => (
-              <SaleCard key={s.id} sale={s} isAdmin={isAdmin} archived={archived} onPreview={setPreviewSale} onEdit={startEdit} onDelete={(sale) => setDeletingSale(sale)} onRestore={handleRestore} requestMode={requestMode} requestLabel={requestLabel} showMotivos={showMotivosColumn} />
+              <SaleCard key={s.id} sale={s} canEdit={canEdit} isAdmin={isAdmin} archived={archived} onPreview={setPreviewSale} onEdit={startEdit} onDelete={(sale) => setDeletingSale(sale)} onRestore={handleRestore} requestMode={requestMode} requestLabel={requestLabel} showMotivos={showMotivosColumn} />
             ))}
           </div>
 

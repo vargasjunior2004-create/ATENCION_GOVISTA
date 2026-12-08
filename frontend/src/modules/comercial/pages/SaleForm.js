@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import api from '../../../services/api';
 import { Button, Input, Select, RadioChoiceGroup, Card, Alert, TotalDisplay } from '../../../components/ui';
 import { Check, ExternalLink, MapPin, Route, Wrench, Package, ReceiptText } from 'lucide-react';
@@ -32,6 +33,9 @@ const ADDITION_TYPES = [
 ];
 
 export default function SaleForm() {
+  const { id: editSaleId } = useParams();
+  const navigate = useNavigate();
+  const isEdit = Boolean(editSaleId);
   const getToday = () => {
     const now = new Date();
     const bolivia = new Date(now.toLocaleString('en-US', { timeZone: 'America/La_Paz' }));
@@ -56,10 +60,10 @@ export default function SaleForm() {
     meterNumber: '', sellerUserId: '',
     debtApplies: false, debtAmount: '',
     transferCurrentAddress: '', transferNewAddress: '',
-    transferReferences: '', transferHasSketch: null,
+    transferReferences: '', transferHasSketch: null, transferTariffId: '',
   });
   const { tipos: requestTypes, modoOf, nombreOf } = useRequestTypes();
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
   const { porCategoria, nombreOf: motivoNombreOf } = useMotivos();
   const {
     canales: canalesCaptacion,
@@ -97,6 +101,9 @@ export default function SaleForm() {
   const [externalSellers, setExternalSellers] = useState([]);
   const [equipmentLookup, setEquipmentLookup] = useState(null);
   const [equipmentLookupError, setEquipmentLookupError] = useState('');
+  const [loadedSale, setLoadedSale] = useState(null);
+  const [editLoading, setEditLoading] = useState(isEdit);
+  const [editLoadError, setEditLoadError] = useState('');
 
   useEffect(() => {
     if (!scanFile || !scanFile.type.startsWith('image/')) {
@@ -146,6 +153,79 @@ export default function SaleForm() {
     setForm((f) => ({ ...f, requestType: requestTypes[0].code }));
   }, [requestTypes, form.requestType]);
 
+  // Modo edición: carga la solicitud completa y precarga exactamente los
+  // mismos campos que usa el formulario de registro.
+  useEffect(() => {
+    if (!isEdit) return undefined;
+    if (!hasPermission('comercial.change')) {
+      setEditLoadError('No tienes permisos para editar solicitudes.');
+      setEditLoading(false);
+      return undefined;
+    }
+    let active = true;
+    setEditLoading(true);
+    setEditLoadError('');
+    api.getSale(editSaleId)
+      .then((sale) => {
+        if (!active) return;
+        setLoadedSale(sale);
+        setForm({
+          date: sale.date,
+          customerId: sale.customerId || '',
+          clientCode: sale.clientCode || '',
+          clientName: sale.clientName || '',
+          clientCi: sale.clientCi || '',
+          clientPhone: sale.clientPhone || '',
+          serviceType: sale.serviceType,
+          requestType: sale.requestType,
+          additionType: sale.additionType || '',
+          planFromId: sale.previousPlan?.id ? String(sale.previousPlan.id) : '',
+          serviceTypeFrom: sale.serviceTypeFrom || '',
+          motivoId: sale.motivo ? String(sale.motivo) : '',
+          notes: sale.notes || '',
+          planId: sale.planId ? String(sale.planId) : '',
+          coverageZoneId: sale.coverageZoneId ? String(sale.coverageZoneId) : '',
+          canalCaptacionId: sale.canalCaptacionId ? String(sale.canalCaptacionId) : '',
+          equipmentRetained: sale.equipmentRetained ?? null,
+          requiresTechnicalVisit: sale.requiresTechnicalVisit ?? null,
+          equipmentDelivered: sale.equipmentDelivered ?? null,
+          equipmentSerial: sale.equipmentSerial || '',
+          equipmentRecoveryRequired: Boolean(sale.equipmentRecoveryRequired),
+          meterNumber: sale.meterNumber || '',
+          sellerUserId: sale.sellerUserId ? String(sale.sellerUserId) : '',
+          debtApplies: Boolean(sale.debtApplies),
+          debtAmount: sale.debtAmount ?? '',
+          transferCurrentAddress: sale.traslado?.currentAddress || '',
+          transferNewAddress: sale.traslado?.newAddress || '',
+          transferReferences: sale.traslado?.references || '',
+          transferHasSketch: sale.traslado?.hasPhysicalSketch ?? null,
+          transferTariffId: sale.transferTariffId
+            ? String(sale.transferTariffId) : '',
+        });
+        setSelectedCustomer(sale.customerId ? {
+          id: sale.customerId,
+          code: sale.clientCode,
+          name: sale.clientName,
+          ci: sale.clientCi,
+          phone: sale.clientPhone,
+          services: [],
+        } : null);
+        setQuery(sale.clientName || '');
+        setRetirementReady(true);
+      })
+      .catch((err) => {
+        if (active) {
+          setEditLoadError(
+            err?.error || 'No se pudo cargar la solicitud para editar.',
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setEditLoading(false);
+      });
+    return () => { active = false; };
+  }, [isEdit, editSaleId]);
+
   const searchCustomers = async (q) => {
     setQuery(q.toUpperCase());
     if (!q.trim()) { setCustomers([]); return; }
@@ -187,13 +267,41 @@ export default function SaleForm() {
   const isNewContract = form.requestType === 'nuevo_contrato';
   const isContract = modo === 'nuevo' || isRecontratacion;
   const isTransfer = form.requestType === 'traslado_externo';
+  const hasTransferTariff = Boolean(form.transferTariffId)
+    || transferTariffs.some(
+      (item) => item.service_type === SERVICE_TYPE_TO_PLAN_TYPE[form.serviceType],
+    );
   const requiresCoverageZone = isContract || isTransfer;
+  const storedCoverageZone = isEdit && loadedSale?.coverageZone
+    && !coverageZones.some(
+      (zone) => String(zone.id) === String(loadedSale.coverageZone.id))
+    ? { ...loadedSale.coverageZone, isActive: loadedSale.coverageZone.is_active }
+    : null;
+  const coverageZoneOptionsForForm = storedCoverageZone
+    ? [...coverageZones, storedCoverageZone]
+    : coverageZones;
   const coverageZoneSelectionError = coverageZonesError || (
-    !coverageZonesLoading && coverageZones.length === 0
+    !coverageZonesLoading && coverageZoneOptionsForForm.length === 0
       ? 'No hay zonas activas disponibles. Contacte al administrador.'
       : ''
   );
-  const selectedCoverageZone = coverageZones.find(
+  const storedCanalCaptacion = isEdit && loadedSale?.canalCaptacion
+    && !canalesCaptacion.some(
+      (canal) => String(canal.id) === String(loadedSale.canalCaptacion.id))
+    ? loadedSale.canalCaptacion
+    : null;
+  const canalCaptacionOptions = storedCanalCaptacion
+    ? [...canalesCaptacion, storedCanalCaptacion]
+    : canalesCaptacion;
+  const storedSeller = isEdit && loadedSale?.sellerUserId
+    && !externalSellers.some(
+      (seller) => String(seller.id) === String(loadedSale.sellerUserId))
+    ? { id: loadedSale.sellerUserId, name: loadedSale.sellerName }
+    : null;
+  const externalSellerOptions = storedSeller
+    ? [...externalSellers, storedSeller]
+    : externalSellers;
+  const selectedCoverageZone = coverageZoneOptionsForForm.find(
     (zone) => String(zone.id) === String(form.coverageZoneId),
   );
   const isCallCenter = (user?.roles || []).some(
@@ -323,6 +431,19 @@ export default function SaleForm() {
     }
   }, [form.planId, plans]);
 
+  // Al editar se vuelve a mostrar la promoción guardada, aunque ya no esté
+  // vigente. Si el usuario elige precio normal, se envía null para quitarla.
+  useEffect(() => {
+    if (!isEdit || !loadedSale?.promotionDetail) return;
+    if (String(form.planId) !== String(loadedSale.planId)) return;
+    const detail = loadedSale.promotionDetail;
+    const activePromotion = promotions.find(
+      (promo) => String(promo.id) === String(detail.id),
+    );
+    setSelectedPromotion(activePromotion || { ...detail });
+    setPriceMode('promo');
+  }, [isEdit, loadedSale, promotions, form.planId]);
+
   const handlePriceModeChange = (mode, promo) => {
     setPriceMode(mode);
     setSelectedPromotion(mode === 'promo' ? promo : null);
@@ -332,7 +453,18 @@ export default function SaleForm() {
     if (isTransfer) {
       const family = SERVICE_TYPE_TO_PLAN_TYPE[form.serviceType];
       const tariff = transferTariffs.find((item) => item.service_type === family);
-      return { installation: 0, monthly: 0, total: Number(tariff?.amount || 0) };
+      // Si la tarifa guardada ya está inactiva, el detalle cargado conserva
+      // el importe pactado original para mostrarlo en la vista previa.
+      const storedAmount = isEdit
+        && loadedSale?.traslado
+        && String(form.transferTariffId) === String(loadedSale.transferTariffId)
+        ? loadedSale.traslado.tariffAmount
+        : null;
+      return {
+        installation: 0,
+        monthly: 0,
+        total: Number(storedAmount ?? tariff?.amount ?? 0),
+      };
     }
     if (!selectedPlan) return { installation: 0, monthly: 0, total: 0 };
     const installation = parseFloat(selectedPlan.installation) || 0;
@@ -377,6 +509,7 @@ export default function SaleForm() {
       if (name === 'serviceType') {
         next.planId = '';
         next.serviceTypeFrom = '';
+        next.transferTariffId = '';
       }
         if (name === 'requestType') {
           next.planId = '';
@@ -412,12 +545,16 @@ export default function SaleForm() {
           next.transferNewAddress = '';
           next.transferReferences = '';
           next.transferHasSketch = null;
+          next.transferTariffId = '';
         }
         if (
-          nuevoModo === 'retiro'
-          || nuevoModo === 'nuevo'
-          || modoOf(form.requestType) === 'retiro'
-          || form.requestType === 'nuevo_contrato'
+          !isEdit
+          && (
+            nuevoModo === 'retiro'
+            || nuevoModo === 'nuevo'
+            || modoOf(form.requestType) === 'retiro'
+            || form.requestType === 'nuevo_contrato'
+          )
         ) {
           setRetirementReady(false);
           setScanFile(null);
@@ -584,12 +721,27 @@ export default function SaleForm() {
     e.preventDefault();
     setError('');
     setSuccess('');
-    if (isNewContract && !form.canalCaptacionId) {
+    const canalRequired = isNewContract && !form.canalCaptacionId
+      && (!isEdit || loadedSale?.requestType !== 'nuevo_contrato');
+    if (canalRequired) {
       setError('Selecciona de dónde nos conociste para registrar el nuevo contrato.');
       return;
     }
     setLoading(true);
     try {
+      const sellerChanged = !isEdit
+        || String(form.sellerUserId || '')
+          !== String(loadedSale?.sellerUserId || '');
+      const samePlanAsLoaded = Boolean(isEdit && loadedSale)
+        && String(form.planId) === String(loadedSale.planId);
+      const loadedPromotionId = loadedSale?.promotion ?? null;
+      const promotionId = selectedPromotion?.id ?? null;
+      const samePromotion = String(promotionId || '')
+        === String(loadedPromotionId || '');
+      const promotionIsActive = promotionId != null && promotions.some(
+        (promo) => String(promo.id) === String(promotionId),
+      );
+
       const payload = {
         date: form.date,
         customerId: selectedCustomer?.id || null,
@@ -615,8 +767,11 @@ export default function SaleForm() {
         if (isNewContract && form.canalCaptacionId) {
           payload.canalCaptacionId = Number(form.canalCaptacionId);
         }
-        if (form.sellerUserId) {
-          payload.sellerUserId = Number(form.sellerUserId);
+        // En edición solo se envía el vendedor si realmente cambió; así un
+        // vendedor histórico inactivo no bloquea la edición y se conserva.
+        if (!isEdit || sellerChanged) {
+          payload.sellerUserId = form.sellerUserId
+            ? Number(form.sellerUserId) : null;
         }
       }
       if (isRecontratacion) {
@@ -633,24 +788,45 @@ export default function SaleForm() {
       if (isTransfer) {
         const family = SERVICE_TYPE_TO_PLAN_TYPE[form.serviceType];
         const tariff = transferTariffs.find((item) => item.service_type === family);
-        payload.transferTariffId = tariff?.id;
+        payload.transferTariffId = form.transferTariffId
+          ? Number(form.transferTariffId) : tariff?.id;
         payload.transferCurrentAddress = form.transferCurrentAddress;
         payload.transferNewAddress = form.transferNewAddress;
         payload.transferReferences = form.transferReferences;
         payload.transferHasSketch = form.transferHasSketch;
       }
-      if (selectedPromotion) {
-        payload.promotionId = selectedPromotion.id;
+      // Se conservan los importes aplicados cuando la edición no cambia el
+      // plan ni la promoción; si cambian, el servidor vuelve a calcularlos.
+      if (isEdit && samePlanAsLoaded && samePromotion
+          && loadedSale.applied_installation != null
+          && loadedSale.applied_monthly != null) {
+        payload.appliedInstallation = loadedSale.applied_installation;
+        payload.appliedMonthly = loadedSale.applied_monthly;
+      }
+      if (isEdit) {
+        if (promotionIsActive) {
+          payload.promotionId = Number(promotionId);
+        } else if (promotionId == null && loadedPromotionId != null) {
+          // El usuario quitó una promoción existente.
+          payload.promotionId = null;
+        }
+        payload.version = loadedSale.version;
+        await api.updateSale(editSaleId, payload);
+        navigate('/comercial/solicitudes', { replace: true });
+        return;
+      }
+      if (promotionIsActive) {
+        payload.promotionId = Number(promotionId);
       }
       await api.createSale(payload);
       setSuccess('Registro guardado correctamente');
-        setForm({ date: today, customerId: '', clientCode: '', clientName: '', clientCi: '', clientPhone: '', serviceType: 'internet', requestType: form.requestType, additionType: '', planFromId: '', serviceTypeFrom: '', motivoId: '', notes: '', planId: '', coverageZoneId: '', canalCaptacionId: '', equipmentRetained: null, requiresTechnicalVisit: null, equipmentDelivered: null, equipmentSerial: '', equipmentRecoveryRequired: false, meterNumber: '', sellerUserId: '', debtApplies: false, debtAmount: '', transferCurrentAddress: '', transferNewAddress: '', transferReferences: '', transferHasSketch: null });
+        setForm({ date: today, customerId: '', clientCode: '', clientName: '', clientCi: '', clientPhone: '', serviceType: 'internet', requestType: form.requestType, additionType: '', planFromId: '', serviceTypeFrom: '', motivoId: '', notes: '', planId: '', coverageZoneId: '', canalCaptacionId: '', equipmentRetained: null, requiresTechnicalVisit: null, equipmentDelivered: null, equipmentSerial: '', equipmentRecoveryRequired: false, meterNumber: '', sellerUserId: '', debtApplies: false, debtAmount: '', transferCurrentAddress: '', transferNewAddress: '', transferReferences: '', transferHasSketch: null, transferTariffId: '' });
        setEquipmentLookup(null); setEquipmentLookupError('');
       setSelectedPlan(null); setSelectedCustomer(null); setQuery(''); setCustomers([]);
       setPromotions([]); setSelectedPromotion(null); setPriceMode('normal');
       setShowPreview(false);
     } catch (err) {
-      setError(err.error || 'Error al registrar');
+      setError(err.error || (isEdit ? 'Error al actualizar' : 'Error al registrar'));
     } finally {
       setLoading(false);
     }
@@ -688,8 +864,10 @@ export default function SaleForm() {
         <option value="">
           {coverageZonesLoading ? 'Cargando zonas...' : 'Seleccione una zona'}
         </option>
-        {coverageZones.map((zone) => (
-          <option key={zone.id} value={zone.id}>{zone.name}</option>
+        {coverageZoneOptionsForForm.map((zone) => (
+          <option key={zone.id} value={zone.id}>
+            {zone.name}{zone.is_active === false ? ' (inactiva)' : ''}
+          </option>
         ))}
       </Select>
       {selectedCoverageZone?.google_maps_url && (
@@ -807,12 +985,51 @@ export default function SaleForm() {
     </div>
   );
 
+  if (isEdit && editLoading) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-2xl font-black text-slate-900 tracking-tight">
+            Editar Solicitud
+          </h1>
+          <p className="text-sm text-slate-400 mt-1">
+            Cargando los datos del registro...
+          </p>
+        </div>
+        <Card className="p-10 text-center">
+          <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-brand-200 border-t-brand-600" />
+        </Card>
+      </div>
+    );
+  }
+
+  if (isEdit && editLoadError) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-2xl font-black text-slate-900 tracking-tight">
+            Editar Solicitud
+          </h1>
+          <p className="text-sm text-slate-400 mt-1">
+            No se pudo abrir el registro.
+          </p>
+        </div>
+        <Card className="space-y-4 p-6">
+          <Alert type="error">{editLoadError}</Alert>
+          <Button variant="secondary" onClick={() => navigate('/comercial/solicitudes')}>
+            Volver al historial
+          </Button>
+        </Card>
+      </div>
+    );
+  }
+
   if (!form.requestType) {
     return (
       <div className="space-y-6">
         <div>
           <h1 className="text-2xl font-black text-slate-900 tracking-tight">
-            Registrar Solicitud
+            {isEdit ? 'Editar Solicitud' : 'Registrar Solicitud'}
           </h1>
           <p className="text-sm text-slate-400 mt-1">
             Selecciona el tipo de solicitud para continuar.
@@ -825,7 +1042,7 @@ export default function SaleForm() {
     );
   }
 
-  if ((isRetiro || isNewContract) && !retirementReady) {
+  if (!isEdit && (isRetiro || isNewContract) && !retirementReady) {
     return (
       <div className="space-y-6">
         <div>
@@ -847,8 +1064,14 @@ export default function SaleForm() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-black text-slate-900 tracking-tight">Registrar Solicitud</h1>
-        <p className="text-sm text-slate-400 mt-1">Nuevo registro de solicitud de cliente</p>
+        <h1 className="text-2xl font-black text-slate-900 tracking-tight">
+          {isEdit ? 'Editar Solicitud' : 'Registrar Solicitud'}
+        </h1>
+        <p className="text-sm text-slate-400 mt-1">
+          {isEdit
+            ? `Actualiza la solicitud de ${form.clientName || 'cliente'}`
+            : 'Nuevo registro de solicitud de cliente'}
+        </p>
       </div>
 
       <Card className="p-6">
@@ -856,7 +1079,7 @@ export default function SaleForm() {
            {error && <Alert type="error">{error}</Alert>}
            {success && <Alert type="success">{success}</Alert>}
 
-          {(isRetiro || isNewContract) && (
+          {!isEdit && (isRetiro || isNewContract) && (
             <div className="flex items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50/60 p-3">
               <p className="truncate text-sm font-semibold text-slate-700">{scanFile?.name || 'Orden procesada'}</p>
               <button type="button" onClick={clearScannedDocument} className="shrink-0 text-sm font-bold text-brand-700 hover:underline">
@@ -1028,7 +1251,7 @@ export default function SaleForm() {
                   onChange={handleChange}
                 >
                   <option value="">Sin vendedor externo</option>
-                  {externalSellers.map((seller) => (
+                  {externalSellerOptions.map((seller) => (
                     <option key={seller.id} value={seller.id}>{seller.name}</option>
                   ))}
                 </Select>
@@ -1049,8 +1272,10 @@ export default function SaleForm() {
                         ? 'Cargando canales...'
                         : 'Seleccione un canal'}
                     </option>
-                    {canalesCaptacion.map((canal) => (
-                      <option key={canal.id} value={canal.id}>{canal.nombre}</option>
+                    {canalCaptacionOptions.map((canal) => (
+                      <option key={canal.id} value={canal.id}>
+                        {canal.nombre}{canal.activo === false ? ' (inactivo)' : ''}
+                      </option>
                     ))}
                   </Select>
                   {canalesCaptacionError && (
@@ -1280,7 +1505,7 @@ export default function SaleForm() {
           <Input label="Comentarios (opcional)" name="notes" value={form.notes} onChange={handleChange} placeholder="Notas internas" />
 
           {/* Price mode selection */}
-          {selectedPlan && promotions.length > 0 && !isTransfer && (
+          {selectedPlan && (promotions.length > 0 || (isEdit && selectedPromotion)) && !isTransfer && (
             <div className="bg-slate-50 rounded-2xl p-5 space-y-3 border border-slate-100">
               <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">Modalidad de precio</h3>
               <div className="space-y-2">
@@ -1410,8 +1635,8 @@ export default function SaleForm() {
             </div>
           )}
 
-          <Button type="submit" size="lg" className="w-full" disabled={!form.planId || samePlanSelected || (requiresCoverageZone && (!form.coverageZoneId || coverageZonesLoading || coverageZoneSelectionError)) || ((isCambio || isRetiro) && !form.motivoId) || (isRetiro && (form.equipmentDelivered === null || (form.equipmentDelivered && !form.equipmentSerial.trim()))) || (isRecontratacion && (form.equipmentRetained === null || form.requiresTechnicalVisit === null || (form.debtApplies && (!form.debtAmount || Number(form.debtAmount) <= 0)))) || (isTransfer && (!form.transferNewAddress.trim() || form.transferHasSketch === null || !transferTariffs.some((item) => item.service_type === SERVICE_TYPE_TO_PLAN_TYPE[form.serviceType])))}>
-            Revisar Registro
+          <Button type="submit" size="lg" className="w-full" disabled={!form.planId || samePlanSelected || (requiresCoverageZone && (!form.coverageZoneId || coverageZonesLoading || coverageZoneSelectionError)) || ((isCambio || isRetiro) && !form.motivoId) || (isRetiro && (form.equipmentDelivered === null || (form.equipmentDelivered && !form.equipmentSerial.trim()))) || (isRecontratacion && (form.equipmentRetained === null || form.requiresTechnicalVisit === null || (form.debtApplies && (!form.debtAmount || Number(form.debtAmount) <= 0)))) || (isTransfer && (!form.transferNewAddress.trim() || form.transferHasSketch === null || !hasTransferTariff))}>
+            {isEdit ? 'Revisar y Guardar' : 'Revisar Registro'}
           </Button>
         </form>
       </Card>
@@ -1419,11 +1644,11 @@ export default function SaleForm() {
       {showPreview && (
         <SalePreviewModal
           sale={previewSale}
-          title="Confirmar Registro"
+          title={isEdit ? 'Confirmar Edición' : 'Confirmar Registro'}
           subtitle="Revise los datos antes de guardar"
           onClose={() => setShowPreview(false)}
           onConfirm={handleSubmit}
-          confirmLabel="Confirmar"
+          confirmLabel={isEdit ? 'Guardar cambios' : 'Confirmar'}
           loading={loading}
         />
       )}
