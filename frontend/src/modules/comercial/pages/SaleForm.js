@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import api from '../../../services/api';
 import { Button, Input, Select, RadioChoiceGroup, Card, Alert, TotalDisplay } from '../../../components/ui';
-import { Check, ExternalLink, MapPin, Route, Wrench, Package, ReceiptText } from 'lucide-react';
+import { Check, ExternalLink, MapPin, Route, Wrench, Package, ReceiptText, PencilLine, Sparkles } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
 import useRequestTypes from '../../../hooks/useRequestTypes';
 import useMotivos from '../../../hooks/useMotivos';
@@ -82,6 +82,7 @@ export default function SaleForm() {
   const [scanError, setScanError] = useState('');
   const [scanNotice, setScanNotice] = useState('');
   const [retirementReady, setRetirementReady] = useState(false);
+  const [entryMode, setEntryMode] = useState(null);
   const [scanPreviewUrl, setScanPreviewUrl] = useState('');
   const [coverageZoneOptions, setCoverageZoneOptions] = useState([]);
   const scanInputRef = useRef(null);
@@ -616,7 +617,7 @@ export default function SaleForm() {
   };
 
   const handleDocumentPaste = (event) => {
-    if ((!isRetiro && !isNewContract) || event.defaultPrevented) return;
+    if (entryMode !== 'ai' || (!isRetiro && !isNewContract) || event.defaultPrevented) return;
     if (event.defaultPrevented) return;
     const imageItem = [...(event.clipboardData?.items || [])]
       .find((item) => item.kind === 'file' && item.type.startsWith('image/'));
@@ -1024,6 +1025,39 @@ export default function SaleForm() {
     );
   }
 
+  if (!isEdit && !entryMode) {
+    const modes = [
+      { key: 'manual', Icon: PencilLine, title: 'Registro manual', text: 'Completa los datos directamente en el formulario.' },
+      { key: 'ai', Icon: Sparkles, title: 'Registro asistido por IA', text: 'Carga tus documentos y deja que la IA extraiga automáticamente la información.' },
+    ];
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-2xl font-black text-slate-900 tracking-tight">¿Cómo deseas registrar tu solicitud?</h1>
+          <p className="text-sm text-slate-400 mt-1">Selecciona la modalidad que prefieras para ingresar la información.</p>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {modes.map(({ key, Icon, title, text }) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setEntryMode(key)}
+              className="flex flex-col items-start gap-4 rounded-2xl border border-slate-200 bg-white p-6 text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
+            >
+              <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
+                <Icon size={24} />
+              </span>
+              <span>
+                <span className="block text-lg font-black text-slate-900">{title}</span>
+                <span className="mt-1 block text-sm text-slate-500">{text}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   if (!form.requestType) {
     return (
       <div className="space-y-6">
@@ -1042,7 +1076,7 @@ export default function SaleForm() {
     );
   }
 
-  if (!isEdit && (isRetiro || isNewContract) && !retirementReady) {
+  if (!isEdit && entryMode === 'ai' && (isRetiro || isNewContract) && !retirementReady) {
     return (
       <div className="space-y-6">
         <div>
@@ -1079,7 +1113,7 @@ export default function SaleForm() {
            {error && <Alert type="error">{error}</Alert>}
            {success && <Alert type="success">{success}</Alert>}
 
-          {!isEdit && (isRetiro || isNewContract) && (
+          {!isEdit && entryMode === 'ai' && (isRetiro || isNewContract) && (
             <div className="flex items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50/60 p-3">
               <p className="truncate text-sm font-semibold text-slate-700">{scanFile?.name || 'Orden procesada'}</p>
               <button type="button" onClick={clearScannedDocument} className="shrink-0 text-sm font-bold text-brand-700 hover:underline">
