@@ -27,6 +27,21 @@ import RolesPage from '../modules/administracion/pages/RolesPage';
 import AuditPage from '../modules/administracion/pages/AuditPage';
 import BackupsPage from '../modules/administracion/pages/BackupsPage';
 import SecurityPage from '../modules/administracion/pages/SecurityPage';
+import { useAuth } from '../context/AuthContext';
+
+const ADMIN_SECTIONS = [
+  { path: 'usuarios', permission: 'usuarios.accounts.view' },
+  { path: 'roles', permission: 'roles.roles.view' },
+  { path: 'auditoria', permission: 'auditoria.eventos.view' },
+  { path: 'respaldos', permission: 'respaldos.backups.view' },
+  { path: 'seguridad', permission: 'seguridad.politicas.view' },
+];
+
+function AdminIndexRedirect() {
+  const { isAdmin, hasPermission } = useAuth();
+  const first = ADMIN_SECTIONS.find((section) => isAdmin || hasPermission(section.permission));
+  return <Navigate to={first ? first.path : '/'} replace />;
+}
 
 export default function AppRoutes() {
   return (
@@ -39,7 +54,7 @@ export default function AppRoutes() {
         <Route path="/" element={<ModuleSelector />} />
         <Route path="/equipos" element={<EquipmentPage />} />
         <Route path="/administracion" element={<AdminRoute permission="sistema.acceso.view"><AdministracionLayout /></AdminRoute>}>
-          <Route index element={<Navigate to="usuarios" replace />} />
+          <Route index element={<AdminIndexRedirect />} />
           <Route path="usuarios" element={<AdminRoute permission="usuarios.accounts.view"><UsersPage /></AdminRoute>} />
           <Route path="roles" element={<AdminRoute permission="roles.roles.view"><RolesPage /></AdminRoute>} />
           <Route path="auditoria" element={<AdminRoute permission="auditoria.eventos.view"><AuditPage /></AdminRoute>} />
