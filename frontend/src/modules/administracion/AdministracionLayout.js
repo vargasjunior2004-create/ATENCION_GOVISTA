@@ -4,18 +4,21 @@ import { ClipboardList, Database, KeyRound, Menu, ShieldCheck, Users, X } from '
 import Brand from '../../components/layout/Brand';
 import AccountMenu from '../../components/layout/AccountMenu';
 import { moduleReturnItem } from '../comercial/navigation';
+import { useAuth } from '../../context/AuthContext';
 
 const navigation = [
-  { to: '/administracion/usuarios', label: 'Usuarios', icon: Users },
-  { to: '/administracion/roles', label: 'Roles y permisos', icon: KeyRound },
-  { to: '/administracion/auditoria', label: 'Auditoría', icon: ClipboardList },
-  { to: '/administracion/respaldos', label: 'Respaldos', icon: Database },
-  { to: '/administracion/seguridad', label: 'Seguridad', icon: ShieldCheck },
+  { to: '/administracion/usuarios', label: 'Usuarios', icon: Users, permission: 'usuarios.accounts.view' },
+  { to: '/administracion/roles', label: 'Roles y permisos', icon: KeyRound, permission: 'roles.roles.view' },
+  { to: '/administracion/auditoria', label: 'Auditoría', icon: ClipboardList, permission: 'auditoria.eventos.view' },
+  { to: '/administracion/respaldos', label: 'Respaldos', icon: Database, permission: 'respaldos.backups.view' },
+  { to: '/administracion/seguridad', label: 'Seguridad', icon: ShieldCheck, permission: 'seguridad.politicas.view' },
 ];
 
 export default function AdministracionLayout() {
+  const { isAdmin, hasPermission } = useAuth();
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
+  const visibleNavigation = navigation.filter((item) => isAdmin || (item.permission && hasPermission(item.permission)));
   const linkClass = ({ isActive }) => `flex items-center gap-3 px-4 py-2.5 text-sm font-medium rounded-xl ${isActive ? 'bg-vista-accent/15 text-vista-accent' : 'text-green-300/60 hover:bg-white/5 hover:text-white'}`;
 
   return (
@@ -27,7 +30,7 @@ export default function AdministracionLayout() {
           <NavLink to={moduleReturnItem.to} end className={({ isActive }) => `${linkClass({ isActive })} mb-3 border border-white/10`} onClick={close}>
             <moduleReturnItem.icon className="w-5 h-5" />{moduleReturnItem.label}
           </NavLink>
-          {navigation.map((item) => <NavLink key={item.to} to={item.to} className={linkClass} onClick={close}>
+          {visibleNavigation.map((item) => <NavLink key={item.to} to={item.to} className={linkClass} onClick={close}>
             <item.icon className="w-5 h-5" />{item.label}
           </NavLink>)}
         </nav>
