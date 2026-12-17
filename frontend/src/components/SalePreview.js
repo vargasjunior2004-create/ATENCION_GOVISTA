@@ -29,6 +29,7 @@ export function SalePreviewDetails({ sale }) {
   return (
     <div className="bg-slate-50 rounded-2xl p-4 space-y-2 text-sm">
       <PreviewRow label="Fecha" value={sale.date} />
+      {sale.scheduledReturnDate && <PreviewRow label="Retorno previsto" value={sale.scheduledReturnDate} />}
       <PreviewRow label="Kardex" value={sale.clientCode} />
       <PreviewRow label="Cliente" value={sale.clientName} />
       <PreviewRow label="Solicitud" value={sale.requestLabel} />

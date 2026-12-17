@@ -45,6 +45,7 @@ const MOVEMENT_OPTIONS = [
   { value: 'nuevo_contrato', label: 'Nuevos contratos' },
   { value: 'recontrataciones', label: 'Recontrataciones' },
   { value: 'retiros', label: 'Retiros' },
+  { value: 'bajas_temporales', label: 'Bajas temporales' },
   { value: 'cambios_plan', label: 'Cambios de plan' },
   { value: 'traslados', label: 'Traslado Externo' },
 ];
@@ -153,6 +154,7 @@ function MetricCard({ label, count, total, icon: Icon, tone, detail, onClick }) 
     red: 'border-red-200 bg-red-50/70 text-red-700',
     blue: 'border-blue-200 bg-blue-50/70 text-blue-700',
     violet: 'border-violet-200 bg-violet-50/70 text-violet-700',
+    amber: 'border-amber-200 bg-amber-50/70 text-amber-700',
     slate: 'border-slate-200 bg-slate-50 text-slate-700',
   };
   return (
@@ -249,6 +251,10 @@ const CATEGORY_COPY = {
     label: 'Retiros',
     description: 'Servicios y planes dados de baja en el período seleccionado.',
   },
+  bajas_temporales: {
+    label: 'Bajas temporales',
+    description: 'Servicios suspendidos temporalmente con fecha prevista de retorno.',
+  },
   cambios_plan: {
     label: 'Cambios de plan',
     description: 'Cambios de plan y conversiones de servicio, incluido COMBO → INTERNET.',
@@ -290,8 +296,8 @@ function CategoryAnalyticsPanel({ analytics, movementType, onIndicator, onPlan, 
           label={`Total de ${copy.label.toLowerCase()}`}
           count={summary.count}
           total={summary.total}
-          icon={movementType === 'retiros' ? ArrowDownRight : movementType === 'recontrataciones' ? RefreshCw : Activity}
-          tone={movementType === 'retiros' ? 'red' : movementType === 'recontrataciones' ? 'violet' : 'green'}
+          icon={(movementType === 'retiros' || movementType === 'bajas_temporales') ? ArrowDownRight : movementType === 'recontrataciones' ? RefreshCw : Activity}
+          tone={(movementType === 'retiros' || movementType === 'bajas_temporales') ? 'red' : movementType === 'recontrataciones' ? 'violet' : 'green'}
           onClick={() => onIndicator?.(movementType)}
           detail="Consultar detalle de esta categoría"
         />
@@ -306,7 +312,7 @@ function CategoryAnalyticsPanel({ analytics, movementType, onIndicator, onPlan, 
                 <XAxis dataKey="date" tickFormatter={readableShortDate} tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
                 <Tooltip content={<ChartTooltip />} />
-                <Bar name={copy.label} dataKey="count" fill={movementType === 'retiros' ? '#e82711' : movementType === 'recontrataciones' ? '#7c3aed' : '#15803d'} radius={[5, 5, 0, 0]} />
+                <Bar name={copy.label} dataKey="count" fill={movementType === 'retiros' ? '#e82711' : movementType === 'bajas_temporales' ? '#d97706' : movementType === 'recontrataciones' ? '#7c3aed' : '#15803d'} radius={[5, 5, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -360,7 +366,7 @@ function CategoryAnalyticsPanel({ analytics, movementType, onIndicator, onPlan, 
       )}
 
       {motives.length > 0 && (
-        <ChartCard eyebrow="Motivos registrados" title={movementType === 'retiros' ? 'Motivos de retiro' : 'Motivo del cambio'}>
+        <ChartCard eyebrow="Motivos registrados" title={movementType === 'retiros' ? 'Motivos de retiro' : movementType === 'bajas_temporales' ? 'Motivos de baja temporal' : 'Motivo del cambio'}>
           <div className="space-y-4">{motives.map((motive) => <button key={motive.id} type="button" onClick={() => onMotive?.(motive)} className="block w-full rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/30"><div className="mb-1.5 flex items-center justify-between text-sm"><span className="font-semibold text-slate-600">{motive.label}</span><strong className="tabular-nums text-slate-800">{number(motive.count)}</strong></div><div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-violet-600" style={{ width: `${(motive.count / maxMotive) * 100}%` }} /></div></button>)}</div>
         </ChartCard>
       )}
@@ -735,10 +741,11 @@ export default function Dashboard() {
          ) : (
          movementType === 'all' ? (
          <>
-          <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
+          <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
             <MetricCard label="Nuevos contratos" count={analytics?.nuevo_contrato?.count} total={analytics?.nuevo_contrato?.total} icon={ArrowUpRight} tone="green" onClick={() => setDrilldownIndicator('nuevo_contrato')} />
              <MetricCard label="Recontrataciones" count={analytics?.recontrataciones?.count} total={analytics?.recontrataciones?.total} icon={RefreshCw} tone="violet" onClick={() => setDrilldownIndicator('recontrataciones')} />
             <MetricCard label="Retiros" count={analytics?.retiros?.count} total={analytics?.retiros?.total} icon={ArrowDownRight} tone="red" onClick={() => setDrilldownIndicator('retiros')} />
+            <MetricCard label="Bajas temporales" count={analytics?.bajas_temporales?.count} total={analytics?.bajas_temporales?.total} icon={ArrowDownRight} tone="amber" onClick={() => setDrilldownIndicator('bajas_temporales')} />
             <MetricCard
               label="Altas comerciales"
               count={(analytics?.nuevo_contrato?.count || 0) + (analytics?.recontrataciones?.count || 0)}
@@ -756,7 +763,7 @@ export default function Dashboard() {
           ) : (
             <>
               <section className="grid gap-5 xl:grid-cols-[1.35fr_1fr]">
-                <ChartCard eyebrow="Comparativa diaria" title="Altas comerciales frente a retiros">
+                <ChartCard eyebrow="Comparativa diaria" title="Altas comerciales, retiros y bajas temporales">
                   <div className="h-[300px] w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={commercialSeries} margin={{ top: 4, right: 4, left: -18, bottom: 4 }}>
@@ -768,6 +775,7 @@ export default function Dashboard() {
                         <Bar name="Nuevos contratos" dataKey="nuevo_contrato" fill="#12e67c" radius={[5, 5, 0, 0]} />
                         <Bar name="Recontrataciones" dataKey="recontrataciones" fill="#7c3aed" radius={[5, 5, 0, 0]} />
                         <Bar name="Retiros" dataKey="retiros" fill="#e82711" radius={[5, 5, 0, 0]} />
+                        <Bar name="Bajas temporales" dataKey="bajas_temporales" fill="#d97706" radius={[5, 5, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>

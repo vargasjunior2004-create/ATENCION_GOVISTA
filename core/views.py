@@ -53,7 +53,7 @@ from .serializers import (
 from .domain import (
     request_type_mode, request_type_catalog,
     movement_status_for_request_type,
-    MODO_RETIRO, MODO_CAMBIO_PLAN, MODO_ADICION,
+    MODO_RETIRO, MODO_BAJA_TEMPORAL, MODO_CAMBIO_PLAN, MODO_ADICION,
     MODO_SIMPLE, MODO_TRASLADO,
 )
 from .reports import build_sales_pdf, build_sales_xlsx
@@ -2771,7 +2771,7 @@ class UserDetailView(IsAdminMixin, APIView):
 class DashboardStatsView(APIView):
     MOVEMENT_TYPES = {
         'all', 'nuevo_contrato', 'recontrataciones', 'instalaciones',
-        'retiros', 'cambios_plan',
+        'retiros', 'bajas_temporales', 'cambios_plan',
         'adiciones', 'traslados', 'otros',
     }
 
@@ -2812,6 +2812,7 @@ class DashboardStatsView(APIView):
         # requestType sigue conservando "adicion" para reportes y auditoría.
         mode_groups = (
             ('retiros', (MODO_RETIRO,)),
+            ('bajas_temporales', (MODO_BAJA_TEMPORAL,)),
             ('cambios_plan', (MODO_CAMBIO_PLAN, MODO_ADICION)),
             ('traslados', (MODO_TRASLADO,)),
         )
@@ -3013,6 +3014,8 @@ class DashboardStatsView(APIView):
                 'id', filter=Q(requestType__in=categories['recontrataciones'])),
             retiros=Count(
                 'id', filter=Q(requestType__in=categories['retiros'])),
+            bajas_temporales=Count(
+                'id', filter=Q(requestType__in=categories['bajas_temporales'])),
             cambios_plan=Count(
                 'id', filter=Q(requestType__in=categories['cambios_plan'])),
             adiciones=Count(
@@ -3032,6 +3035,7 @@ class DashboardStatsView(APIView):
                 'nuevo_contrato': row.get('nuevo_contrato', 0),
                 'recontrataciones': row.get('recontrataciones', 0),
                 'retiros': row.get('retiros', 0),
+                'bajas_temporales': row.get('bajas_temporales', 0),
                 'cambios_plan': row.get('cambios_plan', 0),
                 'adiciones': row.get('adiciones', 0),
                 'otros': row.get('otros', 0),
@@ -3159,14 +3163,15 @@ class DashboardStatsView(APIView):
                     'nuevo_contrato': 'Nuevo contrato',
                     'recontrataciones': 'Recontrataciones',
                     'retiros': 'Retiros',
+                    'bajas_temporales': 'Bajas temporales',
                     'cambios_plan': 'Cambios de plan',
                     'adiciones': 'Adiciones',
                     'otros': 'Otros',
                 }[name],
                 **summaries[name],
             }
-            for name in ('nuevo_contrato', 'recontrataciones', 'retiros', 'cambios_plan',
-                         'adiciones', 'otros')
+            for name in ('nuevo_contrato', 'recontrataciones', 'retiros', 'bajas_temporales',
+                         'cambios_plan', 'adiciones', 'otros')
         ]
 
         selected_summary = cls._summary(queryset)
@@ -3185,6 +3190,7 @@ class DashboardStatsView(APIView):
             'nuevo_contrato': summaries['nuevo_contrato'],
             'recontrataciones': summaries['recontrataciones'],
             'retiros': summaries['retiros'],
+            'bajas_temporales': summaries['bajas_temporales'],
             'cambios_plan': summaries['cambios_plan'],
             'balance_neto': (
                 summaries['nuevo_contrato']['count']
@@ -3247,6 +3253,7 @@ class DashboardStatsView(APIView):
             rehires = all_sales.filter(
                 requestType__in=categories['recontrataciones'])
             retiro_codes = categories['retiros']
+            baja_temporal_codes = categories['bajas_temporales']
 
             def stats(qs, start_date, end_date):
                 filtered = qs.filter(date__gte=start_date, date__lte=end_date)
@@ -3257,6 +3264,12 @@ class DashboardStatsView(APIView):
                                                date__gte=start_date,
                                                date__lte=end_date)
                 return self._summary(sale_retiros)
+
+            def bajas_temporales_stats(start_date, end_date):
+                sale_bajas = all_sales.filter(requestType__in=baja_temporal_codes,
+                                              date__gte=start_date,
+                                              date__lte=end_date)
+                return self._summary(sale_bajas)
 
             empty = {'count': 0, 'total': 0}
 
@@ -3286,6 +3299,11 @@ class DashboardStatsView(APIView):
                     'week': retiros_stats(week_start, today) if is_admin else empty,
                     'month': retiros_stats(month_start, today) if is_admin else empty,
                 },
+                'bajas_temporales': {
+                    'today': bajas_temporales_stats(today, today),
+                    'week': bajas_temporales_stats(week_start, today) if is_admin else empty,
+                    'month': bajas_temporales_stats(month_start, today) if is_admin else empty,
+                },
                 'role': request.user.role,
             }
 
@@ -3313,6 +3331,7 @@ class DashboardDrilldownView(APIView):
         'nuevo_contrato': ('nuevo_contrato',),
         'recontrataciones': ('recontrataciones',),
         'retiros': ('retiros',),
+        'bajas_temporales': ('bajas_temporales',),
         'cambios_plan': ('cambios_plan',),
         'traslados': ('traslados',),
         'adiciones': ('adiciones',),
@@ -3487,6 +3506,7 @@ class DashboardDrilldownView(APIView):
                             'nuevo_contrato': 'Nuevos contratos',
                             'recontrataciones': 'Recontrataciones',
                             'retiros': 'Retiros',
+                            'bajas_temporales': 'Bajas temporales',
                             'cambios_plan': 'Cambios de plan',
                             'traslados': 'Traslados externos',
                             'adiciones': 'Adiciones',

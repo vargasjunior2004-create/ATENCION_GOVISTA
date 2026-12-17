@@ -19,7 +19,7 @@ from .domain import (
     request_type_mode, request_type_catalog,
     movement_status_for_request_type,
     SOLICITUD_STATUS_CHOICES,
-    MODO_ADICION, MODO_CAMBIO_PLAN, MODO_RETIRO, MODO_TRASLADO, MODO_NUEVO,
+    MODO_ADICION, MODO_CAMBIO_PLAN, MODO_RETIRO, MODO_BAJA_TEMPORAL, MODO_TRASLADO, MODO_NUEVO,
     MODOS_SOLO_MENSUAL,
     plan_is_selectable,
     motivo_categoria_de_modo, MOTIVO_CAMBIO,
@@ -794,6 +794,8 @@ class SaleSerializer(serializers.ModelSerializer):
         source='equipment_recovery_required', read_only=True)
     equipmentRecoveryStatus = serializers.CharField(
         source='equipment_recovery_status', read_only=True)
+    scheduledReturnDate = serializers.DateField(
+        source='scheduled_return_date', read_only=True)
     debtAmount = serializers.DecimalField(
         source='debt_amount', max_digits=12, decimal_places=2, read_only=True)
     totalToCollect = serializers.SerializerMethodField()
@@ -819,7 +821,7 @@ class SaleSerializer(serializers.ModelSerializer):
         fields = fields + [
             'equipmentRetained', 'requiresTechnicalVisit', 'debtApplies',
              'equipmentDelivered', 'equipmentSerial', 'equipmentRecoveryRequired',
-             'equipmentRecoveryStatus', 'debtAmount',
+             'equipmentRecoveryStatus', 'scheduledReturnDate', 'debtAmount',
             'totalToCollect', 'version']
         fields = fields + ['traslado', 'coverageZoneId', 'coverageZone',
                            'canalCaptacionId', 'canalCaptacion']
@@ -1035,6 +1037,8 @@ class SaleCreateSerializer(serializers.Serializer):
         source='equipment_serial', required=False, allow_blank=True, max_length=255)
     equipmentRecoveryRequired = serializers.BooleanField(
         source='equipment_recovery_required', required=False)
+    scheduledReturnDate = serializers.DateField(
+        source='scheduled_return_date', required=False, allow_null=True)
 
     def validate(self, attrs):
         if 'status' in self.initial_data:
@@ -1180,7 +1184,8 @@ class SaleCreateSerializer(serializers.Serializer):
             attrs['sellerUser'] = None
             attrs['sellerName'] = ''
 
-        if mode == MODO_RETIRO:
+        is_retiro_like = mode in (MODO_RETIRO, MODO_BAJA_TEMPORAL)
+        if is_retiro_like:
             if equipment_delivered is None:
                 # Compatibilidad con solicitudes antiguas que no enviaban este
                 # campo; el formulario actual siempre lo solicita explícitamente.
@@ -1203,8 +1208,8 @@ class SaleCreateSerializer(serializers.Serializer):
                         )
                         registered = cursor.fetchone()
                 except DatabaseError:
-                    # Inventario puede no estar disponible; el retiro
-                    # comercial conserva la serie como pendiente de
+                    # Inventario puede no estar disponible; el retiro/baja
+                    # temporal conserva la serie como pendiente de
                     # identificación en vez de bloquear el registro.
                     registered = None
                 normalized_serial = registered[0] if registered else equipment_serial
@@ -1213,7 +1218,7 @@ class SaleCreateSerializer(serializers.Serializer):
                         serie__iexact=normalized_serial,
                         estado=InventarioMovimiento.ESTADO_PENDIENTE)
                     if self.instance is not None:
-                        # Al editar el mismo retiro, su propia declaración
+                        # Al editar el mismo registro, su propia declaración
                         # pendiente no debe bloquear el guardado.
                         pending = pending.exclude(sale=self.instance)
                     if pending.exists():
@@ -1222,7 +1227,7 @@ class SaleCreateSerializer(serializers.Serializer):
                              'La serie ya tiene una recepción pendiente'})
                 # La serie puede ser nueva para Inventario. Se conserva como
                 # declaración pendiente de identificación, sin bloquear el
-                # retiro comercial.
+                # registro comercial.
                 attrs['equipment_serial'] = normalized_serial
                 attrs['equipment_recovery_required'] = False
                 attrs['equipment_recovery_status'] = 'not_required'
@@ -1235,6 +1240,13 @@ class SaleCreateSerializer(serializers.Serializer):
             attrs['equipment_serial'] = ''
             attrs['equipment_recovery_required'] = False
             attrs['equipment_recovery_status'] = 'not_required'
+
+        if mode == MODO_BAJA_TEMPORAL:
+            if not attrs.get('scheduled_return_date'):
+                raise serializers.ValidationError(
+                    {'scheduledReturnDate': 'Seleccione la fecha prevista de retorno'})
+        else:
+            attrs['scheduled_return_date'] = None
 
         if is_rehire:
             if equipment_retained is None:
@@ -1502,6 +1514,7 @@ class SaleCreateSerializer(serializers.Serializer):
                 'equipment_recovery_required', False),
             equipment_recovery_status=validated_data.get(
                 'equipment_recovery_status', 'not_required'),
+            scheduled_return_date=validated_data.get('scheduled_return_date'),
             seller_user=validated_data.get('sellerUser'),
             seller_name=validated_data.get('sellerName', ''),
             createdBy=user,
@@ -1593,7 +1606,7 @@ class SaleUpdateSerializer(SaleCreateSerializer):
             keep('serviceTypeFrom', instance.serviceTypeFrom)
         if same_mode and mode == MODO_CAMBIO_PLAN:
             keep('planFromId', instance.planFromId_id)
-        if same_mode and mode in (MODO_CAMBIO_PLAN, MODO_RETIRO):
+        if same_mode and mode in (MODO_CAMBIO_PLAN, MODO_RETIRO, MODO_BAJA_TEMPORAL):
             keep('motivoId', instance.motivo_id)
             keep('changeReason', instance.changeReason)
 
@@ -1607,11 +1620,12 @@ class SaleUpdateSerializer(SaleCreateSerializer):
             keep('requires_technical_visit', instance.requires_technical_visit)
             keep('debt_applies', instance.debt_applies)
             keep('debt_amount', instance.debt_amount)
-        if mode == MODO_RETIRO:
+        if mode in (MODO_RETIRO, MODO_BAJA_TEMPORAL):
             keep('equipment_delivered', instance.equipment_delivered)
             keep('equipment_serial', instance.equipment_serial)
             keep('equipment_recovery_required',
                  instance.equipment_recovery_required)
+            keep('scheduled_return_date', instance.scheduled_return_date)
 
         if is_transfer:
             transfer = getattr(instance, 'traslado_externo', None)
@@ -1909,6 +1923,7 @@ class SaleUpdateSerializer(SaleCreateSerializer):
             'equipment_recovery_required', False)
         instance.equipment_recovery_status = validated_data.get(
             'equipment_recovery_status', 'not_required')
+        instance.scheduled_return_date = validated_data.get('scheduled_return_date')
 
         manual_installation = validated_data.get('appliedInstallation')
         manual_monthly = validated_data.get('appliedMonthly')
@@ -1950,7 +1965,7 @@ class SaleUpdateSerializer(SaleCreateSerializer):
             self._sync_transfer(
                 instance, customer, coverage_zone, validated_data,
                 transfer_tariff)
-        if mode == MODO_RETIRO:
+        if mode in (MODO_RETIRO, MODO_BAJA_TEMPORAL):
             self._sync_inventory(instance, validated_data)
         return instance
 
