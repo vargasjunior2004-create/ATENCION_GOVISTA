@@ -273,6 +273,7 @@ class TipoSolicitud(models.Model):
         """Reglas de negocio que dispara el tipo de solicitud."""
         NUEVO = 'nuevo', 'Nuevo contrato'
         RETIRO = 'retiro', 'Retiro'
+        BAJA_TEMPORAL = 'baja_temporal', 'Baja temporal'
         CAMBIO_PLAN = 'cambio_plan', 'Cambio de plan'
         ADICION = 'adicion', 'Adicion'
         TRASLADO = 'traslado', 'Traslado externo'
@@ -281,7 +282,7 @@ class TipoSolicitud(models.Model):
     code = models.SlugField(max_length=20, unique=True)
     nombre = models.CharField(max_length=120)
     descripcion = models.CharField(max_length=255, blank=True, default='')
-    modo = models.CharField(max_length=12, choices=Modo, default=Modo.SIMPLE)
+    modo = models.CharField(max_length=20, choices=Modo, default=Modo.SIMPLE)
     activo = models.BooleanField(default=True)
     orden = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -640,7 +641,7 @@ class Sale(models.Model):
         max_length=20, blank=True, default='nuevo_contrato',
         help_text='Codigo de TipoSolicitud; el catalogo vive en esa tabla')
     status = models.CharField(
-        max_length=12, choices=SOLICITUD_STATUS_CHOICES,
+        max_length=20, choices=SOLICITUD_STATUS_CHOICES,
         null=True, blank=True, default=None,
         help_text='Estado comercial derivado del tipo de solicitud; no lo aporta el cliente')
     coverage_zone = models.ForeignKey(
@@ -720,6 +721,9 @@ class Sale(models.Model):
         ],
         default='not_required',
         help_text='Estado inicial preparado para la futura gestión operativa')
+    scheduled_return_date = models.DateField(
+        null=True, blank=True,
+        help_text='Fecha prevista de retorno para una baja temporal; solo informativa')
     createdBy = models.ForeignKey(
         User, on_delete=models.PROTECT, related_name='sales_created')
     seller_user = models.ForeignKey(

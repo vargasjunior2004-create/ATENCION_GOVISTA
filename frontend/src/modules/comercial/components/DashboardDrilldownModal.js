@@ -7,6 +7,7 @@ const CATEGORY_LABELS = {
   nuevo_contrato: 'Nuevos contratos',
   recontrataciones: 'Recontrataciones',
   retiros: 'Retiros',
+  bajas_temporales: 'Bajas temporales',
   cambios_plan: 'Cambios de plan',
   traslados: 'Traslados externos',
   adiciones: 'Adiciones',
@@ -63,6 +64,7 @@ function previewData(sale) {
     equipmentDelivered: sale.equipmentDelivered,
     equipmentSerial: sale.equipmentSerial,
     equipmentRecoveryRequired: sale.equipmentRecoveryRequired,
+    scheduledReturnDate: sale.scheduledReturnDate ? displayDate(sale.scheduledReturnDate) : null,
   };
 }
 
@@ -98,7 +100,7 @@ function ResultSummary({ breakdown, selectedCategory, onSelect }) {
 }
 
 function RowDetails({
-  sale, isRetirement, isPlanChange, isZone, isPlan, isChannel,
+  sale, isRetirement, isBajaTemporal, isPlanChange, isZone, isPlan, isChannel,
 }) {
   return (
     <span className="grid gap-2 text-sm">
@@ -115,6 +117,12 @@ function RowDetails({
         )}
         <span className="text-slate-500">Fecha</span>
         <span className="text-right text-slate-700">{displayDate(sale.date)}</span>
+        {isBajaTemporal && (
+          <>
+            <span className="text-slate-500">Retorno previsto</span>
+            <span className="text-right text-slate-700">{displayDate(sale.scheduledReturnDate)}</span>
+          </>
+        )}
         <span className="text-slate-500">Servicio</span>
         <span className="text-right text-slate-700">{SERVICE_LABELS[sale.serviceType] || sale.serviceType || '—'}</span>
         {isPlanChange && (
@@ -240,8 +248,11 @@ export default function DashboardDrilldownModal({
     setPage(1);
   };
 
+  const isBajaTemporal = category === 'bajas_temporales'
+    || (isMotive && movementType === 'bajas_temporales');
   const isRetirement = category === 'retiros'
-    || (isMotive && movementType === 'retiros');
+    || category === 'bajas_temporales'
+    || (isMotive && (movementType === 'retiros' || movementType === 'bajas_temporales'));
   const isPlanChange = category === 'cambios_plan'
     || (isMotive && movementType === 'cambios_plan');
   const sales = result?.items || [];
@@ -381,6 +392,7 @@ export default function DashboardDrilldownModal({
                         <th className="px-4 py-3">Cliente</th>
                         {(isZone || isPlan) && <th className="px-4 py-3">Tipo de solicitud</th>}
                         <th className="px-4 py-3">Fecha</th>
+                        {isBajaTemporal && <th className="px-4 py-3">Retorno previsto</th>}
                         <th className="px-4 py-3">Servicio</th>
                         {isPlanChange && <th className="px-4 py-3">Plan anterior</th>}
                         <th className="px-4 py-3">Plan</th>
@@ -414,6 +426,7 @@ export default function DashboardDrilldownModal({
                           </td>
                           {(isZone || isPlan) && <td className="px-4 py-3 text-slate-600">{sale.requestTypeLabel || sale.requestType || '—'}</td>}
                           <td className="px-4 py-3 text-slate-600">{displayDate(sale.date)}</td>
+                          {isBajaTemporal && <td className="px-4 py-3 text-slate-600">{displayDate(sale.scheduledReturnDate)}</td>}
                           <td className="px-4 py-3 text-slate-600">{SERVICE_LABELS[sale.serviceType] || sale.serviceType || '—'}</td>
                            {isPlanChange && <td className="px-4 py-3 text-slate-600">{sale.planFrom || sale.previousPlan?.label || '—'}</td>}
                            <td className="px-4 py-3 text-slate-600">{sale.Plan?.label || '—'}</td>
@@ -439,6 +452,7 @@ export default function DashboardDrilldownModal({
                       <RowDetails
                         sale={sale}
                         isRetirement={isRetirement}
+                        isBajaTemporal={isBajaTemporal}
                         isPlanChange={isPlanChange}
                         isZone={isZone}
                         isPlan={isPlan}

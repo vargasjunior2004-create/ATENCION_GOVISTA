@@ -57,6 +57,7 @@ export default function SaleForm() {
     canalCaptacionId: '',
     equipmentRetained: null, requiresTechnicalVisit: null,
      equipmentDelivered: null, equipmentSerial: '', equipmentRecoveryRequired: false,
+    scheduledReturnDate: '',
     meterNumber: '', sellerUserId: '',
     debtApplies: false, debtAmount: '',
     transferCurrentAddress: '', transferNewAddress: '',
@@ -192,6 +193,7 @@ export default function SaleForm() {
           equipmentDelivered: sale.equipmentDelivered ?? null,
           equipmentSerial: sale.equipmentSerial || '',
           equipmentRecoveryRequired: Boolean(sale.equipmentRecoveryRequired),
+          scheduledReturnDate: sale.scheduledReturnDate || '',
           meterNumber: sale.meterNumber || '',
           sellerUserId: sale.sellerUserId ? String(sale.sellerUserId) : '',
           debtApplies: Boolean(sale.debtApplies),
@@ -262,6 +264,8 @@ export default function SaleForm() {
   }, []);
 
   const isRetiro = modo === 'retiro';
+  const isBajaTemporal = modo === 'baja_temporal';
+  const isRetiroLike = isRetiro || isBajaTemporal;
   const isCambio = modo === 'cambio_plan';
   const isAdicion = modo === 'adicion';
   const isRecontratacion = form.requestType === 'recontratacion';
@@ -343,9 +347,9 @@ export default function SaleForm() {
     : [];
 
   const currentPlans = newPlanOptions.filter((p) => !p.legacy);
-  // Los planes anteriores siguen siendo seleccionables para retiros y
-  // traslados: ambos movimientos conservan el plan historico del cliente.
-  const legacyPlans = (isRetiro || isTransfer)
+  // Los planes anteriores siguen siendo seleccionables para retiros,
+  // bajas temporales y traslados: conservan el plan histórico del cliente.
+  const legacyPlans = (isRetiroLike || isTransfer)
     ? newPlanOptions.filter((p) => p.legacy) : [];
 
   const selectedPreviousPlan = plans.find(
@@ -480,13 +484,13 @@ export default function SaleForm() {
       return {
         installation: (isAdicion || isCambio) ? 0 : promoInst,
         monthly: promoMonthly,
-        total: isRetiro || isAdicion || isCambio ? promoMonthly : promoMonthly + promoInst,
+        total: isRetiroLike || isAdicion || isCambio ? promoMonthly : promoMonthly + promoInst,
       };
     }
     return {
       installation: (isAdicion || isCambio) ? 0 : installation,
       monthly,
-      total: isRetiro || isAdicion || isCambio ? monthly : installation + monthly,
+      total: isRetiroLike || isAdicion || isCambio ? monthly : installation + monthly,
     };
   };
 
@@ -534,12 +538,15 @@ export default function SaleForm() {
           next.debtApplies = false;
           next.debtAmount = '';
         }
-        if (nuevoModo !== 'retiro') {
+        if (nuevoModo !== 'retiro' && nuevoModo !== 'baja_temporal') {
           next.equipmentDelivered = null;
           next.equipmentSerial = '';
           next.equipmentRecoveryRequired = false;
           setEquipmentLookup(null);
           setEquipmentLookupError('');
+        }
+        if (nuevoModo !== 'baja_temporal') {
+          next.scheduledReturnDate = '';
         }
         if (value !== 'traslado_externo') {
           next.transferCurrentAddress = '';
@@ -552,8 +559,10 @@ export default function SaleForm() {
           !isEdit
           && (
             nuevoModo === 'retiro'
+            || nuevoModo === 'baja_temporal'
             || nuevoModo === 'nuevo'
             || modoOf(form.requestType) === 'retiro'
+            || modoOf(form.requestType) === 'baja_temporal'
             || form.requestType === 'nuevo_contrato'
           )
         ) {
@@ -617,7 +626,7 @@ export default function SaleForm() {
   };
 
   const handleDocumentPaste = (event) => {
-    if (entryMode !== 'ai' || (!isRetiro && !isNewContract) || event.defaultPrevented) return;
+    if (entryMode !== 'ai' || (!isRetiroLike && !isNewContract) || event.defaultPrevented) return;
     if (event.defaultPrevented) return;
     const imageItem = [...(event.clipboardData?.items || [])]
       .find((item) => item.kind === 'file' && item.type.startsWith('image/'));
@@ -754,7 +763,7 @@ export default function SaleForm() {
         planFromId: isCambio && form.planFromId ? Number(form.planFromId) : null,
         serviceTypeFrom: (isCambio || isAdicion) && form.serviceTypeFrom
           ? form.serviceTypeFrom : null,
-        motivoId: (isCambio || isRetiro) && form.motivoId ? Number(form.motivoId) : null,
+        motivoId: (isCambio || isRetiroLike) && form.motivoId ? Number(form.motivoId) : null,
         notes: form.notes,
         planId: Number(form.planId),
       };
@@ -781,10 +790,13 @@ export default function SaleForm() {
         payload.debtApplies = form.debtApplies;
         payload.debtAmount = form.debtApplies ? Number(form.debtAmount) : 0;
       }
-      if (isRetiro) {
+      if (isRetiroLike) {
         payload.equipmentDelivered = form.equipmentDelivered;
         payload.equipmentSerial = form.equipmentDelivered ? form.equipmentSerial : '';
         payload.equipmentRecoveryRequired = form.equipmentRecoveryRequired;
+      }
+      if (isBajaTemporal) {
+        payload.scheduledReturnDate = form.scheduledReturnDate;
       }
       if (isTransfer) {
         const family = SERVICE_TYPE_TO_PLAN_TYPE[form.serviceType];
@@ -821,7 +833,7 @@ export default function SaleForm() {
       }
       await api.createSale(payload);
       setSuccess('Registro guardado correctamente');
-        setForm({ date: today, customerId: '', clientCode: '', clientName: '', clientCi: '', clientPhone: '', serviceType: 'internet', requestType: form.requestType, additionType: '', planFromId: '', serviceTypeFrom: '', motivoId: '', notes: '', planId: '', coverageZoneId: '', canalCaptacionId: '', equipmentRetained: null, requiresTechnicalVisit: null, equipmentDelivered: null, equipmentSerial: '', equipmentRecoveryRequired: false, meterNumber: '', sellerUserId: '', debtApplies: false, debtAmount: '', transferCurrentAddress: '', transferNewAddress: '', transferReferences: '', transferHasSketch: null, transferTariffId: '' });
+        setForm({ date: today, customerId: '', clientCode: '', clientName: '', clientCi: '', clientPhone: '', serviceType: 'internet', requestType: form.requestType, additionType: '', planFromId: '', serviceTypeFrom: '', motivoId: '', notes: '', planId: '', coverageZoneId: '', canalCaptacionId: '', equipmentRetained: null, requiresTechnicalVisit: null, equipmentDelivered: null, equipmentSerial: '', equipmentRecoveryRequired: false, scheduledReturnDate: '', meterNumber: '', sellerUserId: '', debtApplies: false, debtAmount: '', transferCurrentAddress: '', transferNewAddress: '', transferReferences: '', transferHasSketch: null, transferTariffId: '' });
        setEquipmentLookup(null); setEquipmentLookupError('');
       setSelectedPlan(null); setSelectedCustomer(null); setQuery(''); setCustomers([]);
       setPromotions([]); setSelectedPromotion(null); setPriceMode('normal');
@@ -919,9 +931,10 @@ export default function SaleForm() {
     transferReferences: isTransfer ? form.transferReferences : null,
     transferHasSketch: isTransfer ? form.transferHasSketch : null,
     motivo: getMotivoLabel(),
-    equipmentDelivered: isRetiro ? form.equipmentDelivered : null,
-    equipmentSerial: isRetiro && form.equipmentDelivered ? form.equipmentSerial : '',
-    equipmentRecoveryRequired: isRetiro && form.equipmentRecoveryRequired,
+    equipmentDelivered: isRetiroLike ? form.equipmentDelivered : null,
+    equipmentSerial: isRetiroLike && form.equipmentDelivered ? form.equipmentSerial : '',
+    equipmentRecoveryRequired: isRetiroLike && form.equipmentRecoveryRequired,
+    scheduledReturnDate: isBajaTemporal ? form.scheduledReturnDate : null,
     notes: form.notes,
   };
 
@@ -1076,12 +1089,12 @@ export default function SaleForm() {
     );
   }
 
-  if (!isEdit && entryMode === 'ai' && (isRetiro || isNewContract) && !retirementReady) {
+  if (!isEdit && entryMode === 'ai' && (isRetiroLike || isNewContract) && !retirementReady) {
     return (
       <div className="space-y-6">
         <div>
           <h1 className="text-2xl font-black text-slate-900 tracking-tight">
-            {isRetiro ? 'Registrar retiro' : 'Registrar nuevo contrato'}
+            {isBajaTemporal ? 'Registrar baja temporal' : isRetiro ? 'Registrar retiro' : 'Registrar nuevo contrato'}
           </h1>
           <p className="text-sm text-slate-400 mt-1">
             Primero carga la orden para completar los datos.
@@ -1113,7 +1126,7 @@ export default function SaleForm() {
            {error && <Alert type="error">{error}</Alert>}
            {success && <Alert type="success">{success}</Alert>}
 
-          {!isEdit && entryMode === 'ai' && (isRetiro || isNewContract) && (
+          {!isEdit && entryMode === 'ai' && (isRetiroLike || isNewContract) && (
             <div className="flex items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50/60 p-3">
               <p className="truncate text-sm font-semibold text-slate-700">{scanFile?.name || 'Orden procesada'}</p>
               <button type="button" onClick={clearScannedDocument} className="shrink-0 text-sm font-bold text-brand-700 hover:underline">
@@ -1460,12 +1473,22 @@ export default function SaleForm() {
             </Select>
           )}
 
-          {isRetiro && (
+          {isRetiroLike && (
             <div className="space-y-4 rounded-2xl border border-amber-200 bg-amber-50/50 p-4">
-              <Select label="Motivo del Retiro *" name="motivoId" value={form.motivoId} onChange={handleChange} required>
+              <Select label={isBajaTemporal ? 'Motivo de la baja temporal *' : 'Motivo del Retiro *'} name="motivoId" value={form.motivoId} onChange={handleChange} required>
                 <option value="">Seleccionar motivo...</option>
                 {motivosRetiro.map((m) => <option key={m.id} value={m.id}>{m.nombre}</option>)}
               </Select>
+              {isBajaTemporal && (
+                <Input
+                  label="Fecha prevista de retorno *"
+                  type="date"
+                  name="scheduledReturnDate"
+                  value={form.scheduledReturnDate}
+                  onChange={handleChange}
+                  required
+                />
+              )}
               <RadioChoiceGroup
                 label="Entrega de equipo"
                 name="equipmentDelivered"
@@ -1485,7 +1508,7 @@ export default function SaleForm() {
                 <div className="space-y-2">
                   <Input label="Serie del equipo *" value={form.equipmentSerial} onChange={(event) => { setForm((prev) => ({ ...prev, equipmentSerial: event.target.value.toUpperCase() })); setEquipmentLookup(null); setEquipmentLookupError(''); }} onBlur={(event) => lookupEquipment(event.target.value)} placeholder="Escanea o escribe la serie" autoComplete="off" required />
                   {equipmentLookup && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">Equipo identificado: <strong>{equipmentLookup.articulo.marca} {equipmentLookup.articulo.modelo}</strong> · {equipmentLookup.articulo.tipo.nombre}. No se creará otro registro.</div>}
-                   {equipmentLookupError && <p className="text-xs font-semibold text-amber-700">{equipmentLookupError} Puedes registrar el retiro; la serie quedará pendiente de identificación.</p>}
+                   {equipmentLookupError && <p className="text-xs font-semibold text-amber-700">{equipmentLookupError} Puedes registrar la solicitud; la serie quedará pendiente de identificación.</p>}
                 </div>
               )}
             </div>
@@ -1558,7 +1581,7 @@ export default function SaleForm() {
                     </div>
                   </div>
                   <div className="font-bold text-sm text-slate-700">
-                    {parseFloat(isRetiro || isAdicion || isCambio ? selectedPlan.monthly : selectedPlan.total).toFixed(2)} Bs
+                    {parseFloat(isRetiroLike || isAdicion || isCambio ? selectedPlan.monthly : selectedPlan.total).toFixed(2)} Bs
                   </div>
                 </label>
                 {promotions.map((promo) => {
@@ -1568,7 +1591,7 @@ export default function SaleForm() {
                   const promoMonthly = promo.apply_monthly
                     ? parseFloat(promo.monthly_price)
                     : parseFloat(selectedPlan.monthly);
-                  const promoTotal = isRetiro || isAdicion || isCambio ? promoMonthly : promoMonthly + promoInst;
+                  const promoTotal = isRetiroLike || isAdicion || isCambio ? promoMonthly : promoMonthly + promoInst;
                   const concepts = [];
                   if (promo.apply_installation) concepts.push(`Inst: ${parseFloat(promo.installation_price).toFixed(2)} Bs`);
                   if (promo.apply_monthly) concepts.push(`Mensual: ${parseFloat(promo.monthly_price).toFixed(2)} Bs`);
@@ -1669,7 +1692,7 @@ export default function SaleForm() {
             </div>
           )}
 
-          <Button type="submit" size="lg" className="w-full" disabled={!form.planId || samePlanSelected || (requiresCoverageZone && (!form.coverageZoneId || coverageZonesLoading || coverageZoneSelectionError)) || ((isCambio || isRetiro) && !form.motivoId) || (isRetiro && (form.equipmentDelivered === null || (form.equipmentDelivered && !form.equipmentSerial.trim()))) || (isRecontratacion && (form.equipmentRetained === null || form.requiresTechnicalVisit === null || (form.debtApplies && (!form.debtAmount || Number(form.debtAmount) <= 0)))) || (isTransfer && (!form.transferNewAddress.trim() || form.transferHasSketch === null || !hasTransferTariff))}>
+          <Button type="submit" size="lg" className="w-full" disabled={!form.planId || samePlanSelected || (requiresCoverageZone && (!form.coverageZoneId || coverageZonesLoading || coverageZoneSelectionError)) || ((isCambio || isRetiroLike) && !form.motivoId) || (isRetiroLike && (form.equipmentDelivered === null || (form.equipmentDelivered && !form.equipmentSerial.trim()))) || (isBajaTemporal && !form.scheduledReturnDate) || (isRecontratacion && (form.equipmentRetained === null || form.requiresTechnicalVisit === null || (form.debtApplies && (!form.debtAmount || Number(form.debtAmount) <= 0)))) || (isTransfer && (!form.transferNewAddress.trim() || form.transferHasSketch === null || !hasTransferTariff))}>
             {isEdit ? 'Revisar y Guardar' : 'Revisar Registro'}
           </Button>
         </form>

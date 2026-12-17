@@ -66,6 +66,7 @@ SERVICE_TYPE_TO_PLAN_TYPE = {
 # Si se agrega un modo, sale una migracion.
 MODO_NUEVO = 'nuevo'
 MODO_RETIRO = 'retiro'
+MODO_BAJA_TEMPORAL = 'baja_temporal'
 MODO_CAMBIO_PLAN = 'cambio_plan'
 MODO_ADICION = 'adicion'
 MODO_TRASLADO = 'traslado'
@@ -78,11 +79,13 @@ SOLICITUD_STATUS_CONTRATADO = 'contratado'
 SOLICITUD_STATUS_RECONTRATADO = 'recontratado'
 SOLICITUD_STATUS_CAMBIADO = 'cambiado'
 SOLICITUD_STATUS_RETIRADO = 'retirado'
+SOLICITUD_STATUS_BAJA_TEMPORAL = 'baja_temporal'
 SOLICITUD_STATUS_CHOICES = (
     (SOLICITUD_STATUS_CONTRATADO, 'Contratado'),
     (SOLICITUD_STATUS_RECONTRATADO, 'Recontratado'),
     (SOLICITUD_STATUS_CAMBIADO, 'Cambiado'),
     (SOLICITUD_STATUS_RETIRADO, 'Retirado'),
+    (SOLICITUD_STATUS_BAJA_TEMPORAL, 'Baja temporal'),
 )
 
 
@@ -99,6 +102,7 @@ def movement_status_for_request_type(request_type, catalog=None):
         MODO_NUEVO: SOLICITUD_STATUS_CONTRATADO,
         MODO_CAMBIO_PLAN: SOLICITUD_STATUS_CAMBIADO,
         MODO_RETIRO: SOLICITUD_STATUS_RETIRADO,
+        MODO_BAJA_TEMPORAL: SOLICITUD_STATUS_BAJA_TEMPORAL,
     }.get(mode)
 
 
@@ -106,18 +110,18 @@ def plan_is_selectable(plan, mode=None, request_type=None):
     """Fuente unica para decidir si un plan puede usarse en un movimiento.
 
     Un plan inactivo nunca se ofrece. Los planes legacy se conservan para
-    retiros y traslados, y pueden ser el plan anterior de un cambio; nunca
-    son destino de un cambio ni de un alta. Si no se conoce el modo, se
-    aplica la regla comercial segura: solo planes actuales.
+    retiros, bajas temporales y traslados, y pueden ser el plan anterior
+    de un cambio; nunca son destino de un cambio ni de un alta. Si no se
+    conoce el modo, se aplica la regla comercial segura: solo planes actuales.
     """
     if plan is None or not plan.active:
         return False
     if mode == MODO_TRASLADO or request_type == 'traslado_externo':
         return True
-    return mode == MODO_RETIRO or not plan.legacy
+    return mode in (MODO_RETIRO, MODO_BAJA_TEMPORAL) or not plan.legacy
 
 # El cliente ya tiene el servicio instalado: no se cobra instalacion.
-MODOS_SOLO_MENSUAL = (MODO_RETIRO, MODO_ADICION, MODO_CAMBIO_PLAN)
+MODOS_SOLO_MENSUAL = (MODO_RETIRO, MODO_BAJA_TEMPORAL, MODO_ADICION, MODO_CAMBIO_PLAN)
 # Cuentan como instalacion en el dashboard.
 MODOS_INSTALACION = (MODO_NUEVO,)
 
@@ -133,6 +137,7 @@ MOTIVO_RETIRO = 'retiro'
 MODO_A_MOTIVO_CATEGORIA = {
     MODO_CAMBIO_PLAN: MOTIVO_CAMBIO,
     MODO_RETIRO: MOTIVO_RETIRO,
+    MODO_BAJA_TEMPORAL: MOTIVO_RETIRO,
 }
 
 
@@ -228,15 +233,16 @@ def sale_plan_labels(sale, catalog=None):
 
     - Cambio de plan: el anterior sale del snapshot `planFrom` y el actual
       del snapshot `planName`, con el catalogo como respaldo.
-    - Retiro: el unico plan del movimiento es el que tenia el cliente antes
-      de retirarse, por eso se muestra en la columna actual que usa el reporte.
+    - Retiro / baja temporal: el unico plan del movimiento es el que tenia
+      el cliente antes de retirarse, por eso se muestra en la columna actual
+      que usa el reporte.
     - Altas, adiciones y demas: no tienen plan anterior.
     """
     mode = request_type_mode(sale.requestType, catalog)
     current = _plan_label(getattr(sale, 'plan', None),
                          getattr(sale, 'planName', ''))
 
-    if mode == MODO_RETIRO:
+    if mode in (MODO_RETIRO, MODO_BAJA_TEMPORAL):
         return PLAN_EMPTY, current or PLAN_EMPTY
 
     if mode == MODO_CAMBIO_PLAN:
