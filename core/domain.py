@@ -66,28 +66,62 @@ SERVICE_TYPE_TO_PLAN_TYPE = {
 # Si se agrega un modo, sale una migracion.
 MODO_NUEVO = 'nuevo'
 MODO_RETIRO = 'retiro'
+MODO_BAJA_TEMPORAL = 'baja_temporal'
 MODO_CAMBIO_PLAN = 'cambio_plan'
 MODO_ADICION = 'adicion'
 MODO_TRASLADO = 'traslado'
 MODO_SIMPLE = 'simple'
+
+# Estado comercial del movimiento. Se persiste en Sale; los estados operativos
+# futuros (por ejemplo, reinstalado) se podrán ampliar aquí sin que el cliente
+# pueda enviar valores arbitrarios.
+SOLICITUD_STATUS_CONTRATADO = 'contratado'
+SOLICITUD_STATUS_RECONTRATADO = 'recontratado'
+SOLICITUD_STATUS_CAMBIADO = 'cambiado'
+SOLICITUD_STATUS_RETIRADO = 'retirado'
+SOLICITUD_STATUS_BAJA_TEMPORAL = 'baja_temporal'
+SOLICITUD_STATUS_CHOICES = (
+    (SOLICITUD_STATUS_CONTRATADO, 'Contratado'),
+    (SOLICITUD_STATUS_RECONTRATADO, 'Recontratado'),
+    (SOLICITUD_STATUS_CAMBIADO, 'Cambiado'),
+    (SOLICITUD_STATUS_RETIRADO, 'Retirado'),
+    (SOLICITUD_STATUS_BAJA_TEMPORAL, 'Baja temporal'),
+)
+
+
+def movement_status_for_request_type(request_type, catalog=None):
+    """Devuelve el estado comercial inicial de un movimiento.
+
+    Las recontrataciones tienen un estado comercial propio. El estado
+    operativo futuro ``Reinstalado`` todavía no se implementa.
+    """
+    if request_type == 'recontratacion':
+        return SOLICITUD_STATUS_RECONTRATADO
+    mode = request_type_mode(request_type, catalog)
+    return {
+        MODO_NUEVO: SOLICITUD_STATUS_CONTRATADO,
+        MODO_CAMBIO_PLAN: SOLICITUD_STATUS_CAMBIADO,
+        MODO_RETIRO: SOLICITUD_STATUS_RETIRADO,
+        MODO_BAJA_TEMPORAL: SOLICITUD_STATUS_BAJA_TEMPORAL,
+    }.get(mode)
 
 
 def plan_is_selectable(plan, mode=None, request_type=None):
     """Fuente unica para decidir si un plan puede usarse en un movimiento.
 
     Un plan inactivo nunca se ofrece. Los planes legacy se conservan para
-    retiros y traslados, y pueden ser el plan anterior de un cambio; nunca
-    son destino de un cambio ni de un alta. Si no se conoce el modo, se
-    aplica la regla comercial segura: solo planes actuales.
+    retiros, bajas temporales y traslados, y pueden ser el plan anterior
+    de un cambio; nunca son destino de un cambio ni de un alta. Si no se
+    conoce el modo, se aplica la regla comercial segura: solo planes actuales.
     """
     if plan is None or not plan.active:
         return False
     if mode == MODO_TRASLADO or request_type == 'traslado_externo':
         return True
-    return mode == MODO_RETIRO or not plan.legacy
+    return mode in (MODO_RETIRO, MODO_BAJA_TEMPORAL) or not plan.legacy
 
 # El cliente ya tiene el servicio instalado: no se cobra instalacion.
-MODOS_SOLO_MENSUAL = (MODO_RETIRO, MODO_ADICION, MODO_CAMBIO_PLAN)
+MODOS_SOLO_MENSUAL = (MODO_RETIRO, MODO_BAJA_TEMPORAL, MODO_ADICION, MODO_CAMBIO_PLAN)
 # Cuentan como instalacion en el dashboard.
 MODOS_INSTALACION = (MODO_NUEVO,)
 
@@ -198,16 +232,17 @@ def sale_plan_labels(sale, catalog=None):
 
     - Cambio de plan: el anterior sale del snapshot `planFrom` y el actual
       del snapshot `planName`, con el catalogo como respaldo.
-    - Retiro: el unico plan del movimiento es el que tenia el cliente antes
-      de retirarse, por eso va en la columna anterior y la actual queda vacia.
+    - Retiro / baja temporal: el unico plan del movimiento es el que tenia
+      el cliente antes de retirarse, por eso se muestra en la columna actual
+      que usa el reporte.
     - Altas, adiciones y demas: no tienen plan anterior.
     """
     mode = request_type_mode(sale.requestType, catalog)
     current = _plan_label(getattr(sale, 'plan', None),
                          getattr(sale, 'planName', ''))
 
-    if mode == MODO_RETIRO:
-        return current or PLAN_EMPTY, PLAN_EMPTY
+    if mode in (MODO_RETIRO, MODO_BAJA_TEMPORAL):
+        return PLAN_EMPTY, current or PLAN_EMPTY
 
     if mode == MODO_CAMBIO_PLAN:
         previous = _plan_label(getattr(sale, 'planFromId', None),
@@ -218,8 +253,14 @@ def sale_plan_labels(sale, catalog=None):
 
 
 def is_service_change(sale, catalog=None):
-    """True si el movimiento cambia de familia de servicio (Combo -> Internet)."""
-    if request_type_mode(sale.requestType, catalog) != MODO_CAMBIO_PLAN:
+    """True si el movimiento cambia de familia de servicio.
+
+    Las adiciones también son cambios de servicio: por ejemplo,
+    INTERNET -> COMBO. La etiqueta administrativa sigue siendo ``adicion``;
+    esta función solo expresa el movimiento real entre familias.
+    """
+    if request_type_mode(sale.requestType, catalog) not in (
+            MODO_CAMBIO_PLAN, MODO_ADICION):
         return False
     previous = previous_service_family(sale)
     current = SERVICE_TYPE_FAMILY.get(sale.serviceType)
@@ -229,7 +270,7 @@ def is_service_change(sale, catalog=None):
 def sale_service_label(sale, catalog=None):
     """Texto de la columna SERVICIO.
 
-    En un cambio de plan se muestra la conversion. Si cambia la familia se
+    En un cambio de plan o adición se muestra la conversión. Si cambia la familia se
     usan las etiquetas de familia (COMBO -> INTERNET); si solo cambia la
     variante dentro de la misma familia se usan etiquetas cortas
     (COMBO ANALOGICO -> COMBO DIGITAL). En el resto de movimientos se deja
@@ -237,7 +278,8 @@ def sale_service_label(sale, catalog=None):
     """
     current_label = SERVICE_TYPE_LABELS.get(
         sale.serviceType, sale.serviceType or '')
-    if request_type_mode(sale.requestType, catalog) != MODO_CAMBIO_PLAN:
+    if request_type_mode(sale.requestType, catalog) not in (
+            MODO_CAMBIO_PLAN, MODO_ADICION):
         return current_label
 
     previous_type = sale.serviceTypeFrom or None
