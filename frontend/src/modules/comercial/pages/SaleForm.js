@@ -763,7 +763,7 @@ export default function SaleForm() {
         planFromId: isCambio && form.planFromId ? Number(form.planFromId) : null,
         serviceTypeFrom: (isCambio || isAdicion) && form.serviceTypeFrom
           ? form.serviceTypeFrom : null,
-        motivoId: (isCambio || isRetiroLike) && form.motivoId ? Number(form.motivoId) : null,
+        motivoId: (isCambio || isRetiro) && form.motivoId ? Number(form.motivoId) : null,
         notes: form.notes,
         planId: Number(form.planId),
       };
@@ -1475,10 +1475,12 @@ export default function SaleForm() {
 
           {isRetiroLike && (
             <div className="space-y-4 rounded-2xl border border-amber-200 bg-amber-50/50 p-4">
-              <Select label={isBajaTemporal ? 'Motivo de la baja temporal *' : 'Motivo del Retiro *'} name="motivoId" value={form.motivoId} onChange={handleChange} required>
-                <option value="">Seleccionar motivo...</option>
-                {motivosRetiro.map((m) => <option key={m.id} value={m.id}>{m.nombre}</option>)}
-              </Select>
+              {isRetiro && (
+                <Select label="Motivo del Retiro *" name="motivoId" value={form.motivoId} onChange={handleChange} required>
+                  <option value="">Seleccionar motivo...</option>
+                  {motivosRetiro.map((m) => <option key={m.id} value={m.id}>{m.nombre}</option>)}
+                </Select>
+              )}
               {isBajaTemporal && (
                 <Input
                   label="Fecha prevista de retorno *"
@@ -1692,7 +1694,7 @@ export default function SaleForm() {
             </div>
           )}
 
-          <Button type="submit" size="lg" className="w-full" disabled={!form.planId || samePlanSelected || (requiresCoverageZone && (!form.coverageZoneId || coverageZonesLoading || coverageZoneSelectionError)) || ((isCambio || isRetiroLike) && !form.motivoId) || (isRetiroLike && (form.equipmentDelivered === null || (form.equipmentDelivered && !form.equipmentSerial.trim()))) || (isBajaTemporal && !form.scheduledReturnDate) || (isRecontratacion && (form.equipmentRetained === null || form.requiresTechnicalVisit === null || (form.debtApplies && (!form.debtAmount || Number(form.debtAmount) <= 0)))) || (isTransfer && (!form.transferNewAddress.trim() || form.transferHasSketch === null || !hasTransferTariff))}>
+          <Button type="submit" size="lg" className="w-full" disabled={!form.planId || samePlanSelected || (requiresCoverageZone && (!form.coverageZoneId || coverageZonesLoading || coverageZoneSelectionError)) || ((isCambio || isRetiro) && !form.motivoId) || (isRetiroLike && (form.equipmentDelivered === null || (form.equipmentDelivered && !form.equipmentSerial.trim()))) || (isBajaTemporal && !form.scheduledReturnDate) || (isRecontratacion && (form.equipmentRetained === null || form.requiresTechnicalVisit === null || (form.debtApplies && (!form.debtAmount || Number(form.debtAmount) <= 0)))) || (isTransfer && (!form.transferNewAddress.trim() || form.transferHasSketch === null || !hasTransferTariff))}>
             {isEdit ? 'Revisar y Guardar' : 'Revisar Registro'}
           </Button>
         </form>
