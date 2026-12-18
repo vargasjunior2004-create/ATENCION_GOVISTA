@@ -331,9 +331,6 @@ export default function SaleForm() {
   // imposible porque ambos selectores compartian un unico tipo de servicio.
   const newPlanOptions = plans.filter((p) => {
     if (modo === 'adicion') return p.type === 'combo';
-    // En baja temporal se permiten todos los planes (incluidos legacy),
-    // porque el cliente puede tener cualquier plan registrado.
-    if (isBajaTemporal) return true;
     return p.type === SERVICE_TYPE_TO_PLAN_TYPE[form.serviceType];
   });
 
@@ -515,28 +512,9 @@ export default function SaleForm() {
       // de servicio anterior derivado: dejarlos puestos dejaria un plan
       // incompatible seleccionado que el backend rechazaria.
       if (name === 'serviceType') {
-        if (modoOf(prev.requestType) === 'baja_temporal') {
-          // En baja temporal todos los planes están disponibles; no se limpia
-          // el plan salvo incompatibilidad real.
-          const picked = plans.find((p) => String(p.id) === String(prev.planId));
-          if (picked && picked.type !== SERVICE_TYPE_TO_PLAN_TYPE[finalValue]) {
-            next.planId = '';
-          }
-        } else {
-          next.planId = '';
-          next.serviceTypeFrom = '';
-          next.transferTariffId = '';
-        }
-      }
-      // En baja temporal se muestran todos los planes; al elegir uno, se
-      // alinea el tipo de servicio con la familia del plan para cumplir la
-      // validación del backend.
-      if (name === 'planId' && modoOf(prev.requestType) === 'baja_temporal') {
-        const picked = plans.find((p) => String(p.id) === String(finalValue));
-        if (picked) {
-          const familyToService = { internet: 'internet', tv: 'tv', combo: 'combo_analog' };
-          next.serviceType = familyToService[picked.type] || prev.serviceType;
-        }
+        next.planId = '';
+        next.serviceTypeFrom = '';
+        next.transferTariffId = '';
       }
         if (name === 'requestType') {
           next.planId = '';
